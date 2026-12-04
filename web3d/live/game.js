@@ -2023,6 +2023,7 @@ var ACTIVITIES = [
   {
     id: "serve",
     venue: "inside",
+    energy: 15,
     label: (b) => ({
       restaurant: "Wait the tables",
       coffee: "Serve the line",
@@ -2035,36 +2036,180 @@ var ACTIVITIES = [
   {
     id: "clean",
     venue: "back",
+    energy: 18,
     label: () => "Deep clean & maintain",
     hint: "+1 AP \xB7 keeps the place from wearing down"
   },
   {
     id: "help",
     venue: "back",
+    energy: 13,
     label: (b) => b === "restaurant" || b === "bakery" ? "Help the kitchen" : "Pitch in out back",
     hint: "+1 AP \xB7 the team notices"
   },
   {
     id: "books",
     venue: "office",
+    energy: 8,
     label: () => "Work the books",
     hint: "+1 AP \xB7 find the quiet leaks"
   },
   {
     id: "scout",
     venue: "street",
+    energy: 10,
     label: () => "Scout the competition",
     hint: "+1 AP \xB7 walk main street, take notes"
   },
   {
     id: "network",
     venue: "street",
+    energy: 11,
     label: () => "Work the market crowd",
     hint: "+1 AP \xB7 faces remember faces"
   }
 ];
+var GROWTH_ENERGY = { renovate: 14, product: 10, ads: 6, loan: 8 };
+var REST_SHARE = 0.18, REST_ENERGY = 30;
+var restMs = () => Math.round(monthMs() * REST_SHARE);
+var restMins = () => Math.max(1, Math.round(restMs() / 6e4));
+var PICK_ME_UPS = [
+  {
+    id: "drink",
+    name: "Energy drink",
+    cost: 4,
+    energy: 25,
+    verb: "cracked open",
+    blurb: "Hits in minutes. You will feel the bill at the end of the month.",
+    note: (n) => n ? `${n} already today \u2014 the crash is building` : "No crash yet"
+  },
+  {
+    id: "coffee",
+    name: "Coffee",
+    cost: 5,
+    energy: 14,
+    verb: "drank",
+    blurb: "Honest and repeatable, but each cup does a little less than the last.",
+    note: (n) => n ? `Cup ${n + 1} \u2014 worth ${Math.max(4, 14 - n * 3)}` : "Full effect"
+  },
+  {
+    id: "kola",
+    name: "Kola nut",
+    cost: 3,
+    energy: 18,
+    verb: "broke",
+    blurb: "You break it with whoever is on shift. The lift is clean, and they notice.",
+    note: (n) => n ? `Shared ${n} today \u2014 worth ${Math.max(6, 18 - n * 5)}` : "+2 team morale"
+  }
+];
+function pickMeUpOf(id) {
+  return PICK_ME_UPS.find((p) => p.id === id);
+}
+// what the next one is actually worth, given how many you have had this month
+function pickMeUpValue(s, id) {
+  let had = (s.pickMeUps ?? {})[id] ?? 0, p = pickMeUpOf(id);
+  return id === "coffee" ? Math.max(4, p.energy - had * 3) : id === "kola" ? Math.max(6, p.energy - had * 5) : p.energy;
+}
+function canBuyPickMeUp(s, id) {
+  let p = pickMeUpOf(id);
+  return !p ? { ok: false, why: "Sold out" } : s.cash < p.cost ? { ok: false, why: `You do not have ${money(p.cost)} on you` } : s.energy >= 97 ? { ok: false, why: "You are wide awake already" } : { ok: true };
+}
+function buyPickMeUp(s, id) {
+  let check = canBuyPickMeUp(s, id);
+  if (!check.ok) return { state: s, line: check.why, ok: false };
+  let p = pickMeUpOf(id), gain = pickMeUpValue(s, id), had = (s.pickMeUps ?? {})[id] ?? 0,
+    next = {
+      ...s,
+      plan: { ...s.plan },
+      log: [...s.log],
+      cash: s.cash - p.cost,
+      pickMeUps: { ...s.pickMeUps ?? {}, [id]: had + 1 },
+      // the drink is a loan against next month's self
+      crashDebt: (s.crashDebt ?? 0) + (id === "drink" ? 10 : 0)
+    };
+  id === "kola" && (next.plan.moraleDelta += 2), next = moveEnergy(next, gain, p.name);
+  let line = id === "drink" ? `\u26A1 You ${p.verb} a can standing on the pavement. +${gain} energy, and you will pay for it.` : id === "coffee" ? `\u2615 You ${p.verb} it too fast and too hot. +${gain} energy.` : `\u{1F90E} You ${p.verb} kola with whoever was on shift. +${gain} energy, and the room warmed up.`;
+  return next.log.push(line), { state: next, line, ok: true };
+}
+function canRest(s) {
+  return s.energy >= 92 ? { ok: false, why: "You are wide awake. Nothing to sleep off." } : (s.activeMs || 0) + restMs() >= monthMs() ? { ok: false, why: "Not enough month left to sit down. Close the books." } : { ok: true };
+}
+// Resting is the only refill that costs no money, because it costs the shop:
+// nobody is watching the floor while you are on that bench.
+function takeRest(s) {
+  if (!canRest(s).ok) return { state: s, line: canRest(s).why, ok: false };
+  let next = {
+    ...s,
+    plan: { ...s.plan },
+    log: [...s.log],
+    activeMs: (s.activeMs || 0) + restMs(),
+    restedThisMonth: (s.restedThisMonth ?? 0) + 1
+  };
+  // unsupervised: a quiet dip nobody announces at the time
+  next = moveEnergy(next, REST_ENERGY, "Sat down on the bench");
+  return next.plan.demandMult *= 0.97, next.plan.repDelta -= 1, next.log.push(`\u{1F634} You sat down on a bench in the square with the shop running itself. +${REST_ENERGY} energy, ${restMins()} min of the month gone.`), { state: next, line: `You rested. +${REST_ENERGY} energy, and ${restMins()} minutes of the month gone.`, ok: true };
+}
+// Spend energy and keep the number honest; every caller goes through here.
+function moveEnergy(st, delta, label) {
+  let was = st.energy ?? 0, now = clamp2(was + delta, 0, 100), real = Math.round(now - was);
+  return real === 0 ? st : {
+    ...st,
+    energy: now,
+    // what actually landed, not what was asked for, so a capped gain reads true
+    energyLog: [...st.energyLog ?? [], { label, delta: real }]
+  };
+}
+function logEnergy(st, delta, label) {
+  let was = st.energy ?? 0;
+  st.energy = clamp2(was + delta, 0, 100);
+  let real = Math.round(st.energy - was);
+  return real !== 0 && (st.energyLog = [...st.energyLog ?? [], { label, delta: real }]), st;
+}
+function spendEnergy(st, n, label = "Spent") {
+  return moveEnergy(st, -n, label);
+}
+// What everything costs, for the table in your books.
+function energyPriceList(s) {
+  let biz = s.business;
+  return [
+    { group: "Working the shop", rows: ACTIVITIES.map((a) => ({ name: a.label(biz), cost: a.energy, done: s.activitiesDone.includes(a.id) })) },
+    { group: "Growing it", rows: [
+      { name: "Start a renovation", cost: GROWTH_ENERGY.renovate },
+      { name: "Launch a new line", cost: GROWTH_ENERGY.product },
+      { name: "Book advertising", cost: GROWTH_ENERGY.ads },
+      { name: "Take a loan", cost: GROWTH_ENERGY.loan }
+    ] },
+    { group: "Getting it back", rows: [
+      { name: `Sit down (${restMins()} min of the month)`, cost: -REST_ENERGY },
+      ...PICK_ME_UPS.map((p) => ({ name: `${p.name} (${money(p.cost)})`, cost: -pickMeUpValue(s, p.id) })),
+      { name: "Sleep between months", cost: -ENERGY_REGEN_PER_MONTH }
+    ] }
+  ];
+}
+var ENERGY_TIERS = [
+  { at: 70, id: "fresh", name: "Fresh", pace: 1, tone: "var(--cash)" },
+  { at: 50, id: "steady", name: "Steady", pace: 1, tone: "var(--cash)" },
+  { at: 30, id: "tired", name: "Tired", pace: 0.92, tone: "var(--alert)" },
+  { at: 10, id: "worn", name: "Worn out", pace: 0.78, tone: "var(--alert)" },
+  { at: 1, id: "empty", name: "Running on empty", pace: 0.62, tone: "var(--loss)" },
+  { at: 0, id: "spent", name: "Lethargic", pace: 0.42, tone: "var(--loss)" }
+];
+function energyTier(energy) {
+  let e = Math.max(0, Math.min(100, energy ?? 100));
+  return ENERGY_TIERS.find((t) => e >= t.at) ?? ENERGY_TIERS[ENERGY_TIERS.length - 1];
+}
+function energyCost(id) {
+  return ACTIVITIES.find((a) => a.id === id)?.energy ?? ACTIVITY_ENERGY_COST;
+}
+// The one place that decides whether you have anything left in the tank. Growth
+// actions call it too, so a day of scrubbing really does cost you the renovation.
+function canSpendEnergy(s, cost) {
+  let e = s.energy ?? 0;
+  return e <= 0 ? { ok: false, why: "You are running on fumes. Sit down, or buy something from the machine." } : e < cost ? { ok: false, why: `Not enough left in you \u2014 needs ${cost} energy, you have ${Math.round(e)}` } : { ok: true };
+}
 function canDoActivity(s, id) {
-  return s.activitiesDone.includes(id) ? { ok: false, why: "Already done this month" } : s.energy < ACTIVITY_ENERGY_COST + 3 ? { ok: false, why: "Too tired \u2014 you need a break" } : { ok: true };
+  if (s.activitiesDone.includes(id)) return { ok: false, why: "Already done this month" };
+  return canSpendEnergy(s, energyCost(id));
 }
 function doActivity(e, id) {
   let check = canDoActivity(e, id);
@@ -2074,7 +2219,6 @@ function doActivity(e, id) {
     roster: e.roster.map((m) => ({ ...m })),
     plan: { ...e.plan },
     log: [...e.log],
-    energy: clamp(e.energy - ACTIVITY_ENERGY_COST, 0, 100),
     ap: Math.min(AP_CAP, e.ap + 1),
     activitiesDone: [...e.activitiesDone, id]
   }, line = "";
@@ -2087,7 +2231,7 @@ function doActivity(e, id) {
     let rivals = e.competitors;
     line = rivals.length ? `\u{1F575}\uFE0F You walked past ${rivals[0].name} and price-checked everything. ${rivals.length > 1 ? `${rivals.length} rivals in play.` : "Now you know their angle."} (+1 AP)` : "\u{1F575}\uFE0F You walked main street end to end. Quiet out there \u2014 the market is yours for now. (+1 AP)";
   } else id === "network" && (next.plan.repDelta += 1, next.plan.loyaltyDelta += 2, line = "\u{1F91D} An hour at the market square shaking hands. A few of them will come by. (+1 AP)");
-  return next.log.push(line), { state: next, line };
+  return next.log.push(line), { state: moveEnergy(next, -energyCost(id), ACTIVITIES.find((a) => a.id === id)?.label(e.business) ?? "Worked the shop"), line };
 }
 function canTakeBreak(s) {
   return managerOf(s) ? (s.cooldowns["take-break"] ?? 0) > 0 ? { ok: false, why: "You just got back \u2014 give it a couple of months" } : s.energy >= 85 ? { ok: false, why: "You're fresh \u2014 save the getaway" } : { ok: true } : { ok: false, why: "You need a manager before you can step away" };
@@ -2096,8 +2240,7 @@ function takeBreak(s) {
   if (!canTakeBreak(s).ok) return s;
   let mgr = managerOf(s), dip = Math.max(0, 0.05 - (mgr.skill - 3) * 0.02);
   return {
-    ...s,
-    energy: 100,
+    ...moveEnergy(s, 100 - (s.energy ?? 0), "A month away"),
     cooldowns: { ...s.cooldowns, "take-break": 3 },
     effects: [
       ...s.effects,
@@ -2320,6 +2463,10 @@ function ki(business, location, o = "", A = { skin: 0, hair: 0, hairColor: 0 }, 
     monthIntro: "",
     monthStory: [],
     activeMs: 0,
+    pickMeUps: {},
+    restedThisMonth: 0,
+    crashDebt: 0,
+    energyLog: [],
     lastPlayedAt: Date.now(),
     awayRecap: null,
     history: [],
@@ -2342,26 +2489,28 @@ function launchProductLine(s) {
     ]
   };
 }
+var RENO_MONTHS = 2, RENO_WAGE_SHARE = 0.4;
+var isClosedForReno = (s) => (s?.renovationMonthsLeft ?? 0) > 0;
 function renovate(s) {
   let biz = businessOf(s.business), cost = Math.round(biz.renovationCost * s.macro.cpi);
   return s.storeTier >= MAX_STORE_TIER || s.cash < cost || s.renovationMonthsLeft > 0 ? s : {
     ...s,
     cash: s.cash - cost,
-    renovationMonthsLeft: 2,
+    renovationMonthsLeft: RENO_MONTHS,
     effects: [
       ...s.effects,
       {
         id: "construction",
-        label: "Renovation underway",
-        monthsLeft: 2,
-        demandMult: 0.95,
+        label: "Closed for renovation",
+        monthsLeft: RENO_MONTHS,
+        demandMult: 1,
         cogsMult: 1,
         good: false
       }
     ],
     log: [
       ...s.log,
-      `\u{1F528} Renovation started \u2014 $${cost.toLocaleString()} down, roughly two months of dust ahead.`
+      `\u{1F528} Renovation started \u2014 $${cost.toLocaleString()} down, and the doors close for ${RENO_MONTHS} months.`
     ]
   };
 }
@@ -2402,7 +2551,7 @@ function endMonth(prev) {
     roster: prev.roster.map((m) => ({ ...m })),
     ventures: [...prev.ventures],
     log: [...prev.log]
-  }, month = A.month + 1, eventLabels = [], headlines = [], plan = A.plan, unattended = plan.decisionsMade === 0;
+  }, month = A.month + 1, eventLabels = [], headlines = [], plan = A.plan, unattended = plan.decisionsMade === 0 && !isClosedForReno(A);
   // Not deciding is a decision. Anyone still waiting when Priya closes the books
   // took the answer they got: silence. The chance they were holding goes with them,
   // and often something is left behind that costs you later.
@@ -2487,8 +2636,9 @@ function endMonth(prev) {
     segmentDemand[seg.id] = d, walkInPerDay += d;
   }
   walkInPerDay *= comp.playerShare;
-  let loyalPerDay = A.loyalty * 3 / 30 * (1 - A.fatigue / 100 * 0.3) * A.macro.confidence, demandPerDay = walkInPerDay + loyalPerDay, capacity = biz.baseCapacityPerDay * TIER_CAPACITY_MULT[A.storeTier - 1], served = Math.min(demandPerDay, capacity) * stockMult, lostToCapacity = Math.max(0, demandPerDay - capacity), staffNeeded = Math.max(1, Math.ceil(served / biz.custPerStaffPerDay)), staffRatio = A.staff / staffNeeded;
-  staffRatio >= 1 ? (A.morale = clamp2(A.morale + 2, 0, 100), A.reputation = clamp2(A.reputation + 1, 0, 100)) : staffRatio >= 0.75 ? (A.morale = clamp2(A.morale - 6, 0, 100), A.reputation = clamp2(A.reputation - 1, 0, 100), A.log.push("\u26A0\uFE0F Slightly understaffed \u2014 the team is stretched.")) : (A.morale = clamp2(A.morale - 12, 0, 100), A.reputation = clamp2(A.reputation - 3, 0, 100), A.log.push("\u{1F6A8} Badly understaffed \u2014 long waits and a burned-out team."));
+  let shut = isClosedForReno(A);
+  let loyalPerDay = A.loyalty * 3 / 30 * (1 - A.fatigue / 100 * 0.3) * A.macro.confidence, demandPerDay = shut ? 0 : walkInPerDay + loyalPerDay, capacity = biz.baseCapacityPerDay * TIER_CAPACITY_MULT[A.storeTier - 1], served = Math.min(demandPerDay, capacity) * stockMult, lostToCapacity = Math.max(0, demandPerDay - capacity), staffNeeded = Math.max(1, Math.ceil(served / biz.custPerStaffPerDay)), staffRatio = A.staff / staffNeeded;
+  shut ? (A.morale = clamp2(A.morale - 3, 0, 100), A.log.push("\u{1F6A7} Closed all month. The crew that stayed spent it under dust sheets.")) : staffRatio >= 1 ? (A.morale = clamp2(A.morale + 2, 0, 100), A.reputation = clamp2(A.reputation + 1, 0, 100)) : staffRatio >= 0.75 ? (A.morale = clamp2(A.morale - 6, 0, 100), A.reputation = clamp2(A.reputation - 1, 0, 100), A.log.push("\u26A0\uFE0F Slightly understaffed \u2014 the team is stretched.")) : (A.morale = clamp2(A.morale - 12, 0, 100), A.reputation = clamp2(A.reputation - 3, 0, 100), A.log.push("\u{1F6A8} Badly understaffed \u2014 long waits and a burned-out team."));
   let serviceMult = 0.75 + A.morale / 100 * 0.3, unhappiest = A.roster.filter((m) => m.role !== "manager").sort((a, b) => a.morale - b.morale)[0];
   if (unhappiest && unhappiest.morale < 32 && A.staff > 1 && Math.random() < 0.35) {
     A.staff -= 1, A.roster = A.roster.filter((m) => m.id !== unhappiest.id);
@@ -2517,13 +2667,13 @@ function endMonth(prev) {
   A.loyalty = clamp2(A.loyalty + newRegulars - A.loyalty * churnRate, 0, loc.populationCap);
   let ticket = biz.baseTicket * localTicketMult(biz, loc) * priceMult * (1 + A.productLines * 0.06) * cpi, supplierDiscount = A.supplierDealMonths > 0 ? 0.92 : 1, cogsMult = A.effects.reduce((m, e) => m * e.cogsMult, 1) * supplierDiscount * planCogsMult, managerCount = A.roster.filter((m) => m.role === "manager").length, isBarber = A.business === "barber", revenue, cogs, wages;
   if (isBarber) {
-    let settle2 = settleBarberMonth(A, customers2);
+    let settle2 = shut ? { barbers: A.barbers.map((b) => ({ ...b })), log: ["\u{1F6A7} The chairs sat empty all month \u2014 no rent collected while you were closed."], result: { rentCollected: 0, unpaid: 0, ownerCuts: 0, walkInsServed: 0, left: [], newRegulars: 0 } } : settleBarberMonth(A, customers2);
     A.barbers = settle2.barbers, settle2.log.forEach((l) => {
       A.log.push(l), headlines.push(l);
-    }), revenue = settle2.result.rentCollected + settle2.result.ownerCuts, cogs = settle2.result.ownerCuts * 0.08 * cogsMult, wages = Math.round(managerCount * MANAGER_WAGE_PREMIUM * biz.wagePerStaff * loc.wageMult * cpi), A.loyalty = A.barbers.reduce((a, b) => a + b.clientele, 0), A.ownerChair && (A.energy = clamp2(A.energy - 10, 0, 100));
+    }), revenue = settle2.result.rentCollected + settle2.result.ownerCuts, cogs = settle2.result.ownerCuts * 0.08 * cogsMult, wages = Math.round(managerCount * MANAGER_WAGE_PREMIUM * biz.wagePerStaff * loc.wageMult * cpi), A.loyalty = A.barbers.reduce((a, b) => a + b.clientele, 0), !shut && A.ownerChair && logEnergy(A, -10, "Worked your own chair");
     let applicants = rollApplicants(A, Math.max(0, A.chairs - A.barbers.length) > 0 ? 1 + (Math.random() < 0.4 ? 1 : 0) : 0);
     A.chairApplicants = applicants, applicants.length && A.log.push(`\u{1F488} ${applicants.length === 1 ? "A barber is" : `${applicants.length} barbers are`} asking about a chair.`);
-  } else revenue = customers2 * ticket, cogs = revenue * biz.cogsRate * cogsMult, wages = Math.round((A.staff + managerCount * MANAGER_WAGE_PREMIUM) * biz.wagePerStaff * loc.wageMult * cpi);
+  } else revenue = customers2 * ticket, cogs = revenue * biz.cogsRate * cogsMult, wages = Math.round((A.staff + managerCount * MANAGER_WAGE_PREMIUM) * biz.wagePerStaff * loc.wageMult * cpi * (shut ? RENO_WAGE_SHARE : 1));
   let overhead = Math.round(A.rentCurrent * 0.22 + (isBarber ? A.chairs * 90 : A.staff * 130) * cpi + revenue * 0.015), marketingCost = Math.round(mkt.cost * cpi), interestPaid = A.loan * A.interestRate / 100 / 12;
   if (A.leaseMonthsLeft -= 1, A.leaseMonthsLeft <= 0) {
     let newRent = Math.round(loc.rent * biz.rentMult * cpi), pct = (newRent - A.rentCurrent) / A.rentCurrent * 100, Ce = `\u{1F3E0} Lease renewed: rent is now $${newRent.toLocaleString()}/mo (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%).`;
@@ -2561,7 +2711,8 @@ function endMonth(prev) {
   }
   A.cash += ventureProfit;
   let fatigueGain = A.marketingTier === "campaign" ? 2.5 : 3.5;
-  if (A.fatigue = clamp2(A.fatigue + fatigueGain, 0, 100), A.energy = clamp2(A.energy + ENERGY_REGEN_PER_MONTH + (managerOf(A) ? 5 : 0), 0, 100), A.energy <= BURNOUT_THRESHOLD && (A.reputation = clamp2(A.reputation - 2, 0, 100), A.morale = clamp2(A.morale - 3, 0, 100), A.log.push("\u{1F975} You're burned out \u2014 short with the team, sloppy with details. Take a real break.")), A.reputation = clamp2(A.reputation + (50 - A.reputation) * 0.02, 0, 100), A.effects = A.effects.map((e) => ({ ...e, monthsLeft: e.monthsLeft - 1 })).filter((e) => e.monthsLeft > 0), A.renovationMonthsLeft > 0 && (A.renovationMonthsLeft -= 1, A.renovationMonthsLeft === 0)) {
+  let slept = ENERGY_REGEN_PER_MONTH + (managerOf(A) ? 5 : 0) + Math.round(Math.max(0, 30 - A.energy) * 0.45);
+  if (A.fatigue = clamp2(A.fatigue + fatigueGain, 0, 100), A.energy = clamp2(A.energy + slept, 0, 100), A.energy <= BURNOUT_THRESHOLD && (A.reputation = clamp2(A.reputation - 2, 0, 100), A.morale = clamp2(A.morale - 3, 0, 100), A.log.push("\u{1F975} You're burned out \u2014 short with the team, sloppy with details. Take a real break.")), A.reputation = clamp2(A.reputation + (50 - A.reputation) * 0.02, 0, 100), A.effects = A.effects.map((e) => ({ ...e, monthsLeft: e.monthsLeft - 1 })).filter((e) => e.monthsLeft > 0), A.renovationMonthsLeft > 0 && (A.renovationMonthsLeft -= 1, A.renovationMonthsLeft === 0)) {
     A.storeTier = Math.min(MAX_STORE_TIER, A.storeTier + 1), A.reputation = clamp2(A.reputation + 8, 0, 100), A.fatigue = clamp2(A.fatigue - 15, 0, 100);
     let y = `\u{1F528} The renovation is finished \u2014 welcome to your tier-${A.storeTier} space. The neighborhood noticed.`;
     headlines.push(y), A.log.push(y);
@@ -2610,7 +2761,7 @@ function endMonth(prev) {
     fatigueDelta: 0,
     loyaltyDelta: 0,
     decisionsMade: 0
-  }, A.currentCards = [], A.completedCards = [], A.monthIntro = "", A.monthStory = [], A.activeMs = 0, A.lastPlayedAt = Date.now(), A.activitiesDone = [], { state: A, record, eventHeadline, eventGood, headlines };
+  }, A.currentCards = [], A.completedCards = [], A.monthIntro = "", A.monthStory = [], A.activeMs = 0, A.lastPlayedAt = Date.now(), A.activitiesDone = [], A.pickMeUps = {}, A.restedThisMonth = 0, A.energyLog = [{ label: `Slept between months${managerOf(A) ? " (your manager covered)" : ""}`, delta: slept }], A.crashDebt > 0 && (logEnergy(A, -A.crashDebt, "The cans caught up"), A.log.push(`\u{1F50B} The cans caught up with you \u2014 ${A.crashDebt} energy gone before the month even started.`), A.crashDebt = 0), { state: A, record, eventHeadline, eventGood, headlines };
 }
 // The bar moves with how long you had to clear it. Both the grade and the
 // ladder the UI draws read this, so they cannot disagree.
@@ -2885,6 +3036,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
         {
           label: "Sit them down together",
           hint: "An hour of awkward, then air cleared",
+          energy: 8,
           tone: "steady",
           effects: { moraleDelta: 9 },
           result: "Twenty minutes of staring at shoes, then it ALL came out. They closed together tonight \u2014 laughing. Thank you.",
@@ -2938,6 +3090,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
         {
           label: "Work the shifts yourself",
           hint: "The owner rolls up their sleeves",
+          energy: 22,
           tone: "bold",
           effects: { moraleDelta: 6, fatigueDelta: -2, repDelta: 1 },
           result: `Honestly? The team loved having you on the floor. Miss June told everyone "that's the owner!" like you were famous.`,
@@ -2989,6 +3142,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
         {
           label: "Use the quote to negotiate",
           hint: "Play them against each other",
+          energy: 6,
           tone: "steady",
           effects: { lingering: {
             id: "negotiated",
@@ -3034,6 +3188,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
         {
           label: "Close early for a deep clean",
           hint: "Lose an evening, gleam for weeks",
+          energy: 12,
           tone: "steady",
           effects: { demandMult: 0.98, repDelta: 3, fatigueDelta: -3 },
           result: "Four hours, three buckets, one pizza. Look at this place \u2014 it's REBORN. Worth every lost sale.",
@@ -3646,6 +3801,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
         {
           label: "Noted \u2014 we'll handle it ourselves",
           hint: "You know what they are now. Fixing them is on you.",
+          energy: 14,
           tone: "thrifty",
           effects: Math.random() < 0.35 ? { lingering: {
             id: "unseen-issue",
@@ -4098,6 +4254,7 @@ function applyOption(e, card, optionIndex) {
   if (!opt) return e;
   let next = { ...e, plan: { ...e.plan }, effects: [...e.effects], log: [...e.log] };
   opt.cost && (next.cash -= opt.cost), opt.action && (opt.action === "renovate" ? next = { ...renovate(next), plan: next.plan } : opt.action === "productLine" ? next = { ...launchProductLine(next), plan: next.plan } : opt.action === "borrow" ? next = { ...borrow(next), plan: next.plan } : opt.action === "repay" ? next = { ...repay(next), plan: next.plan } : opt.action === "bonus" ? next = { ...payStaffBonus(next), plan: next.plan } : opt.action === "hire" ? next.staff = Math.min(14, next.staff + 1) : opt.action === "fire" ? (next.staff = Math.max(1, next.staff - 1), next.morale = Math.max(0, next.morale - 5)) : "setPrice" in opt.action ? next.priceLevel = opt.action.setPrice : "setMarketing" in opt.action && (next.marketingTier = opt.action.setMarketing));
+  opt.energy && (next = moveEnergy(next, -opt.energy, opt.label));
   let fx = opt.effects;
   return fx && (fx.demandMult && (next.plan.demandMult *= fx.demandMult), fx.cogsMult && (next.plan.cogsMult *= fx.cogsMult), fx.repDelta && (next.plan.repDelta += fx.repDelta), fx.moraleDelta && (next.plan.moraleDelta += fx.moraleDelta), fx.fatigueDelta && (next.plan.fatigueDelta += fx.fatigueDelta), fx.loyaltyDelta && (next.plan.loyaltyDelta += fx.loyaltyDelta), fx.conditionDelta && (next.condition = Math.max(0, Math.min(100, next.condition + fx.conditionDelta))), fx.lingering && next.effects.push({ ...fx.lingering })), next.plan.decisionsMade += 1, next.cooldowns = { ...next.cooldowns, [card.id]: COOLDOWNS[card.id] ?? 3 }, opt.tone && (next.choiceStats = { ...next.choiceStats, [opt.tone]: (next.choiceStats?.[opt.tone] ?? 0) + 1 }), next;
 }
@@ -4189,7 +4346,13 @@ var PHASE_LINES = {
   ]
 };
 function monthOpen(s) {
-  let cal = calendarMonth(s.month + 1), season = seasonOf(cal), name = s.ownerName ? `, ${s.ownerName}` : "", lines = [
+  let cal = calendarMonth(s.month + 1), season = seasonOf(cal), name = s.ownerName ? `, ${s.ownerName}` : "";
+  if (isClosedForReno(s)) return [
+    `${monthName(s.month + 1)}, year ${yearOf(s.month + 1)}. The hoarding is still up${name}. Your ${businessOf(s.business).name.toLowerCase()} sells nothing this month.`,
+    s.renovationMonthsLeft > 1 ? "Two months of this. The rent does not pause for plywood." : "One more month behind the boards, then you find out whether it was worth it.",
+    pick(SEASON_LINES[season])
+  ].join(" ");
+  let lines = [
     `${monthName(s.month + 1)}, year ${yearOf(s.month + 1)}. You unlock the door of your ${businessOf(s.business).name.toLowerCase()} in ${locationOf(s.location).name}${name}.`,
     pick(SEASON_LINES[season]),
     pick(PHASE_LINES[s.macro.phase])
@@ -5329,6 +5492,19 @@ function hydrant(w, x, z) {
 function trashCan(w, x, z) {
   w.cyl(0.26, 0.24, 0.95, mat("#2f4a3a", 0.6, 0.3), x, 0, z, w.scene, 14), w.cyl(0.28, 0.28, 0.06, mat("#24382c", 0.5, 0.3), x, 0.95, z, w.scene, 14), w.collider(x - 0.28, z - 0.28, x + 0.28, z + 0.28);
 }
+function vendingMachine(w, x, z, rot) {
+  let g = new THREE5.Group();
+  g.position.set(x, 0, z), g.rotation.y = rot, w.scene.add(g);
+  let shell = mat("#b8362f", 0.6, 0.1), trim = mat("#20242a", 0.5, 0.4);
+  w.box(1.1, 1.95, 0.6, shell, 0, 0, 0, g), w.box(1.16, 0.12, 0.66, trim, 0, 1.95, 0, g), w.box(1.16, 0.1, 0.66, trim, 0, -0.02, 0, g);
+  // the lit window, with three rows of cans behind it
+  let glass = new THREE5.MeshStandardMaterial({ color: "#13202b", roughness: 0.25, emissive: "#2b4b63", emissiveIntensity: 0.55 });
+  w.box(0.82, 1.18, 0.04, glass, 0, 0.6, 0.31, g);
+  let cans = ["#e8c54a", "#5fa364", "#d2603a", "#4f7fc0"];
+  for (let r = 0; r < 3; r++) for (let c2 = 0; c2 < 4; c2++) w.box(0.13, 0.2, 0.05, mat(cans[(r + c2) % 4], 0.5), -0.3 + c2 * 0.2, 0.72 + r * 0.33, 0.33, g, false);
+  w.box(0.3, 0.5, 0.05, mat("#171b20", 0.6), 0.32, 0.18, 0.31, g, false), w.box(0.22, 0.06, 0.05, mat("#2a2f36", 0.5), 0.32, 1.42, 0.31, g, false);
+  return w.collider(x - 0.62, z - 0.38, x + 0.62, z + 0.38), w.clickables.push(g), g;
+}
 function bench(w, x, z, h) {
   let g = new THREE5.Group();
   g.position.set(x, 0, z), g.rotation.y = h, w.scene.add(g);
@@ -5656,7 +5832,10 @@ function hl(e) {
     let X = new THREE5.Mesh(new THREE5.CylinderGeometry(1.8, 1.8, 0.05, 32), new THREE5.MeshStandardMaterial({ color: "#3f7f9e", roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.88 }));
     X.position.set(17.5, 0.5, 22), X.userData.keep = true, e.scene.add(X), e.cyl(0.25, 0.35, 1.3, S, 17.5, 0.5, 22, e.scene, 16), e.cyl(0.7, 0.5, 0.15, S, 17.5, 1.8, 22, e.scene, 20), bench(e, 13.2, 19, Math.PI / 2);
     let R = bench(e, 13.2, 25, Math.PI / 2);
-    bench(e, 21.8, 25.6, -Math.PI / 2), e.anchors.june = { x: 13.95, z: 19, r: 1.4 }, e.anchors.bench = { x: 13.9, z: 25, r: 1.3, mesh: R }, e.seats.push({
+    // The bench you rest on is the one nobody else sits on. Miss June takes the
+    // 13.2 bench, and her chat would shadow the rest prompt every time.
+    let Rb = bench(e, 21.8, 25.6, -Math.PI / 2);
+    e.anchors.june = { x: 13.95, z: 19, r: 1.4 }, e.anchors.bench = { x: 21.05, z: 25.6, r: 1.4, mesh: Rb }, e.seats.push({
       x: 13.4,
       z: 25,
       h: Math.PI / 2,
@@ -5803,6 +5982,8 @@ function hl(e) {
       roughness: 0.8
     }), -11.5, 0, 14.5, e.scene, 24);
     e.cyl(0.62, 0.62, 0.25, mat("#2f4a3f", 0.6), -11.5, 2.6, 14.5), e.collider(-12.1, 13.95, -10.9, 15.1), e.anchors.ads = { x: -11.5, z: 13.2, r: 1.3, mesh: h }, e.clickables.push(h);
+    let vm = vendingMachine(e, 5.8, 1.45, 0);
+    e.anchors.vending = { x: 5.8, z: 2.55, r: 1.5, mesh: vm };
   }
   trafficPole(e, 33.4, 12.6, 0, -1, 7.5, [{ axis: "main", rot: -Math.PI / 2 }]), trafficPole(e, 42.6, 3.4, 0, 1, 7.5, [{ axis: "main", rot: Math.PI / 2 }]), trafficPole(e, 33.4, 3.4, 1, 0, 7.5, [{ axis: "oak", rot: Math.PI }]), trafficPole(e, 42.6, 12.6, -1, 0, 7.5, [{ axis: "oak", rot: 0 }]);
   let P = ["sedan", "hatch", "suv"];
@@ -6219,14 +6400,30 @@ var FACADE = {
     A.map?.dispose(), A.map = menuBoardTexture(e, t, o, this.opts.accent === "#3d9be9" ? "#7cc4ff" : "#f2c86b"), A.needsUpdate = true;
   }
   setRenovating(e) {
-    if (this.renoProps.clear(), !e) return;
-    let t = mat("#ff7a2a", 0.6);
-    for (let A of [-5.5, -3, 3, 5.5]) {
-      let a = new THREE6.Mesh(new THREE6.ConeGeometry(0.2, 0.6, 14), t);
-      a.position.set(A, 0.3, 3.3), a.castShadow = true, this.renoProps.add(a);
+    if (this.renoProps.clear(), this.closed = !!e, !e) return;
+    let cone = mat("#ff7a2a", 0.6), ply = mat("#8f6334", 0.95), batten = mat("#5e4021", 0.9),
+      steel = mat("#8d949b", 0.45, 0.7);
+    for (let x of [-5.5, -3, 3, 5.5]) {
+      let c = new THREE6.Mesh(new THREE6.ConeGeometry(0.2, 0.6, 14), cone);
+      c.position.set(x, 0.3, 3.3), c.castShadow = true, this.renoProps.add(c);
     }
-    let o = new THREE6.Mesh(new THREE6.PlaneGeometry(1.4, 0.9), new THREE6.MeshStandardMaterial({ map: paperTexture("PARDON", "our dust \xB7 reno"), roughness: 0.9 }));
-    o.position.set(-2.2, 1.2, 3), this.renoProps.add(o), this.box(0.08, 0.8, 0.08, "#6b4a33", -2.2, 0, 2.98, this.renoProps);
+    // plywood across both windows and the doorway, battens on the outside
+    for (let [x0, x1] of [[-7, -1], [1, 7], [-1, 1]]) {
+      let w = x1 - x0, h = x0 === -1 ? 2.7 : 2.15, y = x0 === -1 ? 0 : 0.56;
+      this.box(w - 0.06, h, 0.08, ply, (x0 + x1) / 2, y, 1.02, this.renoProps);
+      for (let yy of [y + h * 0.26, y + h * 0.74]) this.box(w - 0.12, 0.13, 0.06, batten, (x0 + x1) / 2, yy, 1.08, this.renoProps, false);
+      for (let xx of [x0 + 0.25, x1 - 0.25]) this.box(0.13, h - 0.1, 0.06, batten, xx, y + 0.05, 1.08, this.renoProps, false);
+    }
+    // a light scaffold frame standing off the front
+    for (let x of [-6.7, -2.3, 2.3, 6.7]) this.box(0.09, 2.95, 0.09, steel, x, 0, 1.92, this.renoProps, false);
+    for (let y of [1.25, 2.55]) this.box(13.7, 0.07, 0.07, steel, 0, y, 1.92, this.renoProps, false);
+    for (let [x, dir] of [[-4.5, 1], [4.5, -1]]) {
+      let d = this.box(4.3, 0.06, 0.06, steel, x, 1.85, 1.92, this.renoProps, false);
+      d.rotation.z = dir * 0.3;
+    }
+    this.box(13.7, 0.07, 0.95, mat("#a9afb4", 0.85), 0, 2.62, 2.3, this.renoProps, false);
+    let sign = new THREE6.Mesh(new THREE6.PlaneGeometry(1.9, 1.2), new THREE6.MeshStandardMaterial({ map: paperTexture("CLOSED", "reopening bigger"), roughness: 0.9 }));
+    sign.position.set(0, 1.62, 1.1), this.renoProps.add(sign);
   }
   setSeason(e) {
     let t = e === 12 || e <= 2 ? "winter" : e <= 5 ? "spring" : e <= 8 ? "summer" : "autumn", o = {
@@ -6302,7 +6499,7 @@ var FACADE = {
     this.bulbMat.emissiveIntensity = 0.4 + l * 2.6, this.windowLit.emissiveIntensity = l * 1.5, this.shopGlassOut.emissiveIntensity = l * 0.35;
     for (let u of this.streetLights) u.intensity = l * 30;
     for (let u of this.interiorLights) u.intensity = (this.firstPerson ? 7 : 3) + l * 8;
-    this.userSign && (this.userSign.emissiveIntensity = l * 0.6);
+    this.userSign && (this.userSign.emissiveIntensity = this.closed ? 0 : l * 0.6);
     for (let u of this.signMats) u.emissiveIntensity = l * 0.45;
   }
   setSignals(e, t) {
@@ -6361,9 +6558,12 @@ function Oe(s) {
   $("monthOf").textContent = `Month ${Math.min(s.month + 1, s.maxMonths)} of ${s.maxMonths}`, $("date").textContent = `${monthName(s.month + 1)} \xB7 Yr ${yearOf(s.month + 1)}`;
   let c2 = $("cash");
   c2.textContent = money(s.cash), c2.classList.toggle("neg", s.cash < 0), $("rep").textContent = String(Math.round(s.reputation));
-  let e = $("energy");
-  e.style.width = `${Math.max(0, Math.min(100, s.energy))}%`, e.style.background = s.energy < 25 ? "var(--loss)" : s.energy < 50 ? "var(--alert)" : "var(--cash)", $("ap").textContent = String(s.ap), Pf(s);
+  let e = $("energy"), tier = energyTier(s.energy), lab = $("energyState");
+  e.style.width = `${Math.max(0, Math.min(100, s.energy))}%`, e.style.background = tier.tone, lab && (lab.textContent = tier.name, lab.dataset.tier = tier.id);
+  lastTier && lastTier !== tier.id && ENERGY_TIERS.findIndex((t) => t.id === tier.id) > ENERGY_TIERS.findIndex((t) => t.id === lastTier) && toast(tier.id === "spent" ? "\u{1F6CF}\uFE0F You are done for the month. Close the books and sleep." : tier.id === "empty" ? "\u{1F62B} Running on empty \u2014 no more jobs until you rest." : `\u{1F634} ${tier.name}. Everything takes longer now.`, tier.id === "tired" ? "" : "bad");
+  lastTier = tier.id, $("ap").textContent = String(s.ap), Pf(s);
 }
+var lastTier = null;
 function renderTasks(items, title) {
   $("tasksTitle").textContent = title;
   let ol = $("taskList");
@@ -6386,23 +6586,35 @@ function slate(title, text, ms = 9e3) {
 var dialogKey = null, dialogOpen = false;
 function openDialog(spec) {
   let el = $("dialog");
-  dialogOpen = true, el.hidden = false;
-  let idx = 0, typing = 0, full = "", shown = 0, phase = "lines";
+  dialogOpen = true;
+  let idx = 0, typing = 0, full = "", shown = 0, phase = "lines",
+    speaker = spec.speaker ?? talkPartner ?? null,
+    said = [];
   el.innerHTML = `
     <div class="who"><i style="background:${spec.color}"></i><b>${esc(spec.name)}</b><span>${esc(spec.role)}</span>${spec.title ? `<span class="title">${esc(spec.title)}</span>` : ""}</div>
     <div class="line" id="dlgLine"></div>
     <div class="more" id="dlgMore"></div>
     <div class="opts" id="dlgOpts" hidden></div>`;
-  let lineEl = $("dlgLine"), moreEl = $("dlgMore"), optsEl = $("dlgOpts"), reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches, type = (text) => {
+  let lineEl = $("dlgLine"), moreEl = $("dlgMore"), optsEl = $("dlgOpts"), reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    // they speak in the bubble; the card is for your half of the exchange
+    inBubble = () => !!speaker && phase !== "options",
+    hint = () => inBubble() ? touchy ? "Tap to continue" : "Space" : touchy ? "Tap to continue" : "Space to continue",
+    paint = () => {
+      let part = full.slice(0, shown);
+      inBubble() ? bubbleSay(speaker, spec.name, part, shown >= full.length ? hint() : "") : (bubbleHide(), lineEl.textContent = part, moreEl.textContent = shown >= full.length ? hint() : "");
+      el.hidden = inBubble();
+    },
+    type = (text) => {
     if (full = text, shown = 0, clearInterval(typing), spec.onLine?.(true), reduce) {
-      lineEl.textContent = full, shown = full.length, spec.onLine?.(false);
+      shown = full.length, paint(), spec.onLine?.(false);
       return;
     }
-    typing = window.setInterval(() => {
-      shown = Math.min(full.length, shown + 2), lineEl.textContent = full.slice(0, shown), shown >= full.length && (clearInterval(typing), spec.onLine?.(false));
+    paint(), typing = window.setInterval(() => {
+      shown = Math.min(full.length, shown + 2), paint(), shown >= full.length && (clearInterval(typing), spec.onLine?.(false));
     }, 16);
-  }, finishTyping = () => shown < full.length ? (clearInterval(typing), shown = full.length, lineEl.textContent = full, spec.onLine?.(false), true) : false, showOptions = () => {
-    phase = "options", moreEl.textContent = touchy ? "" : "Press a number to choose", optsEl.hidden = false, optsEl.innerHTML = "", spec.options.forEach((o, i) => {
+  }, finishTyping = () => shown < full.length ? (clearInterval(typing), shown = full.length, paint(), spec.onLine?.(false), true) : false, showOptions = () => {
+    // everything they just said, so you can re-read it while you decide
+    phase = "options", bubbleHide(), el.hidden = false, lineEl.textContent = said.join("\n\n"), moreEl.textContent = touchy ? "" : "Press a number to choose", optsEl.hidden = false, optsEl.innerHTML = "", spec.options.forEach((o, i) => {
       let b = document.createElement("button");
       b.type = "button", b.className = "opt", b.disabled = !!o.disabled;
       let cost = o.costText ? `<span class="cost ${o.costKind ?? "neg"}">${esc(o.costText)}</span>` : o.cost ? `<span class="cost neg">\u2212${money(o.cost).replace("$", "$")}</span>` : '<span class="cost zero">no cost</span>';
@@ -6411,11 +6623,11 @@ function openDialog(spec) {
   }, pick2 = (i) => {
     if (phase !== "options" || spec.options[i]?.disabled) return;
     let reaction = spec.onPick?.(i) ?? null;
-    optsEl.hidden = true, reaction ? (phase = "result", type(reaction), moreEl.textContent = touchy ? "Tap to continue" : "Space to continue") : close();
+    optsEl.hidden = true, reaction ? (phase = "result", said = [], type(reaction)) : close();
   }, advance = () => {
     if (!finishTyping()) if (phase === "lines") {
       if (idx++, idx < spec.lines.length) {
-        type(spec.lines[idx]), moreEl.textContent = idx < spec.lines.length - 1 || spec.options?.length ? touchy ? "Tap to continue" : "Space to continue" : touchy ? "Tap to close" : "Space to close";
+        type(spec.lines[idx]), said.push(spec.lines[idx]);
         return;
       }
       if (spec.options?.length) {
@@ -6425,19 +6637,52 @@ function openDialog(spec) {
       close();
     } else phase === "result" && close();
   }, close = () => {
-    clearInterval(typing), el.hidden = true, dialogOpen = false, dialogKey && window.removeEventListener("keydown", dialogKey, true), dialogKey = null, spec.onLine?.(false), spec.onClose(), Ft();
+    clearInterval(typing), bubbleHide(), el.hidden = true, dialogOpen = false, dialogKey && window.removeEventListener("keydown", dialogKey, true), dialogKey = null, spec.onLine?.(false), spec.onClose(), Ft();
   };
-  if (lineEl.addEventListener("click", advance), moreEl.addEventListener("click", advance), dialogKey = (e) => {
+  bubble.advance = advance;
+  if (lineEl.addEventListener("click", advance), moreEl.addEventListener("click", advance), $("bubble").onclick = advance, dialogKey = (e) => {
     if (phase === "options" && /^[1-9]$/.test(e.key)) {
       e.preventDefault(), e.stopPropagation(), pick2(Number(e.key) - 1);
       return;
     }
     phase !== "options" && (e.key === " " || e.key === "Enter" || e.key === "e" || e.key === "E") && (e.preventDefault(), e.stopPropagation(), advance()), e.key === "Escape" && !spec.options?.length && (e.preventDefault(), close());
   }, window.addEventListener("keydown", dialogKey, true), !spec.lines.length) {
-    spec.options?.length && showOptions();
+    el.hidden = false, spec.options?.length && showOptions();
     return;
   }
-  type(spec.lines[0]), moreEl.textContent = spec.lines.length > 1 || spec.options?.length ? touchy ? "Tap to continue" : "Space to continue" : touchy ? "Tap to close" : "Space to close";
+  type(spec.lines[0]), said.push(spec.lines[0]);
+}
+// The bubble is an HTML card pinned over the speaker's head, the same trick the
+// name tags use. If they drift off screen it clamps to the edge and drops its
+// tail rather than vanishing, so a conversation can never strand you.
+var bubble = { on: false, person: null, advance: null };
+function bubbleSay(person, who, text, more) {
+  let el = $("bubble");
+  if (!el) return;
+  bubble.on = true, bubble.person = person;
+  let html = `<span class="who">${esc(who)}</span>${esc(text)}${more ? `<span class="more">${esc(more)}</span>` : ""}`;
+  el.dataset.html !== html && (el.innerHTML = html, el.dataset.html = html), updateBubble();
+}
+function bubbleHide() {
+  bubble.on = false, bubble.person = null;
+  let el = $("bubble");
+  el && (el.hidden = true);
+}
+function updateBubble() {
+  let el = $("bubble");
+  if (!el) return;
+  let p = bubble.person;
+  if (!bubble.on || !p || !world || mode !== "play" || traveling) {
+    el.hidden = true;
+    return;
+  }
+  let w = canvas2.clientWidth, h = canvas2.clientHeight;
+  v3.set(p.x, p.root.position.y + (p.sitting ? 1.7 : 2.1) * p.scale, p.z).project(camera);
+  let behind = v3.z >= 1, x = (v3.x + 1) / 2 * w, y = (1 - v3.y) / 2 * h;
+  behind && (x = w - x, y = h);
+  let cx = Math.max(90, Math.min(w - 90, x)), cy = Math.max(110, Math.min(h - 40, y)),
+    clamped = behind || Math.abs(cx - x) > 1 || Math.abs(cy - y) > 1;
+  el.hidden = false, el.classList.toggle("adrift", clamped), el.style.transform = `translate(${cx}px, ${cy}px) translate(-50%, -100%)`;
 }
 // What an option really costs, for the right-hand column of the decision box. The game used to show "no cost" for
 // options that charge through an action (renovation, team bonus, new product line), and put some prices in brackets
@@ -6457,8 +6702,9 @@ function cardDialogSpec(card, s) {
     title: card.title,
     lines: card.lines.length ? card.lines : ["\u2026"],
     options: card.options.map((o) => {
-      let p = optionPrice(o);
-      return { label: p.label, hint: o.hint, cost: o.cost, costText: p.text, costKind: p.kind };
+      let p = optionPrice(o), en = o.energy ? canSpendEnergy(s, o.energy) : { ok: true },
+        hint = o.energy ? en.ok ? `${o.hint} \xB7 ${o.energy} energy` : en.why : o.hint;
+      return { label: p.label, hint, cost: o.cost, costText: p.text, costKind: p.kind, disabled: !en.ok };
     })
   };
 }
@@ -6534,9 +6780,12 @@ function booksHtml(e) {
         ${bar("Staff morale", e.morale, e.morale < 45 ? "var(--loss)" : "var(--cash)")}
         ${bar("Freshness", 100 - e.fatigue, e.fatigue > 55 ? "var(--alert)" : "var(--cash)")}
         ${bar("Premises", e.condition, e.condition < 50 ? "var(--alert)" : "var(--cash)")}
-        ${bar("Your energy", e.energy, e.energy < 30 ? "var(--loss)" : "var(--cash)")}
         <p class="note" style="margin-top:8px">${Math.round(e.loyalty)} regulars \xB7 ${last ? `${last.customers.toLocaleString()} customers last month of ~${cap.toLocaleString()} you can serve` : `room for ~${cap.toLocaleString()} customers a month`}</p>
       </div>
+    </div>
+    <div class="grid2">
+      <div><h3 class="sec-h">Your energy</h3>${energyHtml(e)}</div>
+      <div><h3 class="sec-h">What everything costs you</h3>${energyPriceHtml(e)}</div>
     </div>
     <div class="grid2">
       <div><h3 class="sec-h">How you run it</h3><div class="pillrow">
@@ -6553,6 +6802,27 @@ function booksHtml(e) {
     </div>
     ${e.roster.length ? `<div><h3 class="sec-h">Your team</h3><div class="pillrow">${e.roster.map((m) => `<span class="pill">${esc(m.name)}${m.role === "manager" ? " \xB7 manager" : ""} \xB7 skill ${m.skill} \xB7 morale ${Math.round(m.morale)}</span>`).join("")}</div></div>` : ""}
   `;
+}
+// Where this month's energy went, and what the rest of it would buy. Both read
+// the same numbers the game charges, so the table cannot drift from the game.
+function energyHtml(e) {
+  let tier = energyTier(e.energy), log = e.energyLog ?? [],
+    spent = log.filter((r) => r.delta < 0).reduce((a, r) => a + r.delta, 0),
+    gained = log.filter((r) => r.delta > 0).reduce((a, r) => a + r.delta, 0);
+  return `
+    ${bar("Energy", e.energy, tier.tone)}
+    <p class="note" style="margin-top:8px"><b>${tier.name}.</b> ${tier.pace < 1 ? `You move at ${Math.round(tier.pace * 100)}% of your normal pace.` : "You are moving at full pace."}</p>
+    ${log.length ? `<dl class="fit-rows" style="margin-top:10px">
+      ${log.map((r) => `<div><dt>${esc(r.label)}</dt><dd class="${r.delta < 0 ? "neg" : "pos"}">${r.delta > 0 ? "+" : ""}${r.delta}</dd></div>`).join("")}
+      <div><dt><b>This month</b></dt><dd><b>${gained ? `+${gained}` : "0"} / ${spent || 0}</b></dd></div>
+    </dl>` : '<p class="note">Nothing has cost you anything yet this month.</p>'}`;
+}
+function energyPriceHtml(e) {
+  return energyPriceList(e).map((g) => `
+    <h4 class="sec-h" style="font-size:12px;margin:10px 0 2px">${g.group}</h4>
+    <dl class="fit-rows">
+      ${g.rows.map((r) => `<div><dt${r.done ? ' style="opacity:.45"' : ""}>${esc(r.name)}${r.done ? " \xB7 done" : ""}</dt><dd class="${r.cost < 0 ? "pos" : "neg"}">${r.cost < 0 ? "+" : "\u2212"}${Math.abs(r.cost)}</dd></div>`).join("")}
+    </dl>`).join("");
 }
 function recapHtml(e, story, next) {
   let r = e.record;
@@ -7195,7 +7465,7 @@ function updateCustomers(dt) {
   for (let A of customers.filter((x) => x.stage === "gone")) removePerson(A.p);
   customers = customers.filter((c2) => c2.stage !== "gone"), spawnT -= dt;
   let crowd = crowdLevel();
-  spawnT <= 0 && !closing && (spawnT = 13 - crowd * 10 + Math.random() * 3, customers.filter((c2) => c2.stage !== "leave").length < Math.min(w.seats.length + 3, 4 + crowd * 10) && spawnCustomer()), updatePeds(dt);
+  spawnT <= 0 && !closing && !w.closed && (spawnT = 13 - crowd * 10 + Math.random() * 3, customers.filter((c2) => c2.stage !== "leave").length < Math.min(w.seats.length + 3, 4 + crowd * 10) && spawnCustomer()), updatePeds(dt);
 }
 function updatePeds(dt) {
   pedT -= dt, pedT <= 0 && (pedT = 0.8 + Math.random() * 1.6, peds.length < pedCap() && spawnPed());
@@ -7635,7 +7905,7 @@ function activityInter(id, anchor) {
     r: o.r,
     mesh: o.mesh,
     label: act.label(state.business),
-    sub: ok.ok ? act.hint : ok.why,
+    sub: ok.ok ? `${act.hint} \xB7 \u2212${act.energy} energy` : ok.why,
     enabled: ok.ok,
     run: () => {
     let check = canDoActivity(state, id);
@@ -7715,32 +7985,89 @@ function interactions() {
     enabled: true,
     run: openAds
   });
-  let bench2 = w.anchors.bench, br = canTakeBreak(state);
-  return out.push({
+  let bench2 = w.anchors.bench, rs = canRest(state), br = canTakeBreak(state);
+  out.push({
     key: "bench",
     x: bench2.x,
     z: bench2.z,
     r: bench2.r,
     mesh: bench2.mesh,
-    label: "Take a real break",
-    sub: br.ok ? "full energy; your manager runs the shop" : br.why,
-    enabled: br.ok,
-    run: () => {
-    let check = canTakeBreak(state);
-    if (!check.ok) {
-      toast(check.why, "bad"), ue("bad", 0.4);
-      return;
-    }
-    state = takeBreak(state), toast("You actually rested. Full tank.", "good"), ue("good"), Oe(state), save();
-  }
+    label: "Sit down",
+    sub: rs.ok ? `+${REST_ENERGY} energy for ${restMins()} min of the month` : br.ok ? "or step away for a month" : rs.why,
+    enabled: rs.ok || br.ok,
+    run: openBench
+  });
+  let vend = w.anchors.vending, cheapest = Math.min(...PICK_ME_UPS.map((p) => p.cost));
+  return vend && out.push({
+    key: "vending",
+    x: vend.x,
+    z: vend.z,
+    r: vend.r,
+    mesh: vend.mesh,
+    label: "Vending machine",
+    sub: `energy from ${money(cheapest)} \u2014 no time off the clock`,
+    enabled: true,
+    run: openVending
   }), out;
+}
+// Resting and the vacation share the bench, so the bench is a panel.
+function openBench() {
+  exitPointerLock();
+  let render = () => {
+    let rs = canRest(state), br = canTakeBreak(state), mgr = managerOf(state),
+      el = openPanel("The park bench", `
+        <p class="note">Energy is ${Math.round(state.energy)} of 100 \u2014 ${energyTier(state.energy).name.toLowerCase()}. Sitting costs you the one thing you cannot buy back.</p>
+        <div class="choice-list">
+          <button class="choice" type="button" id="benchRest" ${rs.ok ? "" : "disabled"}><b>Sit down a while</b><span class="num">+${REST_ENERGY}</span><small>${rs.ok ? `${restMins()} min off your month, and nobody is watching the floor.` : rs.why}</small></button>
+          <button class="choice" type="button" id="benchBreak" ${br.ok ? "" : "disabled"}><b>Take a real break</b><span class="num">full</span><small>${br.ok ? `${mgr.name} runs the shop for a month. Trade is quieter while you are gone.` : br.why}</small></button>
+        </div>`);
+    el.querySelector("#benchRest")?.addEventListener("click", () => {
+      let r = takeRest(state);
+      if (!r.ok) {
+        toast(r.line, "bad"), ue("bad", 0.4);
+        return;
+      }
+      state = r.state, toast(r.line, "good"), ue("good"), Oe(state), save(), Dr(), closePanel();
+    }), el.querySelector("#benchBreak")?.addEventListener("click", () => {
+      if (!canTakeBreak(state).ok) {
+        toast(canTakeBreak(state).why, "bad"), ue("bad", 0.4);
+        return;
+      }
+      state = takeBreak(state), toast("You actually rested. Full tank.", "good"), ue("good"), Oe(state), save(), closePanel();
+    });
+  };
+  render();
+}
+function openVending() {
+  exitPointerLock();
+  let render = () => {
+    let el = openPanel("Pavement vending", `
+      <p class="note">Energy is ${Math.round(state.energy)} of 100, and you have ${money(state.cash)}. None of this costs you time \u2014 only money, and in one case, next month.</p>
+      <div class="choice-list">
+        ${PICK_ME_UPS.map((p) => {
+      let can = canBuyPickMeUp(state, p.id), gain = pickMeUpValue(state, p.id), had = (state.pickMeUps ?? {})[p.id] ?? 0;
+      return `<button class="choice" type="button" data-pick="${p.id}" ${can.ok ? "" : "disabled"}><b>${esc(p.name)}</b><span class="num">${money(p.cost)} \u00b7 +${gain}</span><small>${can.ok ? `${esc(p.blurb)} ${esc(p.note(had))}.` : esc(can.why)}</small></button>`;
+    }).join("")}
+      </div>
+      ${state.crashDebt > 0 ? `<p class="note">You are ${state.crashDebt} energy in debt to the cans. It comes out of you when the month closes.</p>` : ""}`);
+    el.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {
+      let r = buyPickMeUp(state, b.dataset.pick);
+      if (!r.ok) {
+        toast(r.line, "bad"), ue("bad", 0.4);
+        return;
+      }
+      state = r.state, toast(r.line, "good"), ue("cash"), Oe(state), save(), render();
+    }));
+  };
+  render();
 }
 function openBank() {
   exitPointerLock();
   let render = () => {
     let el = openPanel("Civic Savings", bankHtml(state));
     el.querySelector("#bankBorrow")?.addEventListener("click", () => {
-      state.ap < LOAN_AP || (state = { ...borrow(state), ap: state.ap - LOAN_AP }, toast(`Borrowed ${money(5e3)}`, "good"), ue("cash"), Oe(state), save(), render());
+      let en = canSpendEnergy(state, GROWTH_ENERGY.loan);
+      state.ap < LOAN_AP || (en.ok ? (state = spendEnergy({ ...borrow(state), ap: state.ap - LOAN_AP }, GROWTH_ENERGY.loan), toast(`Borrowed ${money(5e3)}`, "good"), ue("cash"), Oe(state), save(), render()) : (toast(en.why, "bad"), ue("bad", 0.4)));
     }), el.querySelector("#bankRepay")?.addEventListener("click", () => {
       state = repay(state), toast("Paid down the loan", "good"), ue("cash"), Oe(state), save(), render();
     });
@@ -7752,7 +8079,9 @@ function openAds() {
   let render = () => {
     openPanel("Advertising", adsHtml(state)).querySelectorAll("[data-tier]").forEach((b) => b.addEventListener("click", () => {
       let id = b.dataset.tier, t = MARKETING_TIERS.find((x) => x.id === id), needsAp = t.cost > 0 && state.marketingTier !== id;
-      needsAp && state.ap < ADS_AP || (state = { ...state, marketingTier: id, ap: state.ap - (needsAp ? ADS_AP : 0) }, toast(id === "none" ? "Ads switched off" : `${t.name} booked`, "good"), ue(id === "none" ? "tap" : "cash"), Oe(state), save(), render());
+      let en2 = needsAp ? canSpendEnergy(state, GROWTH_ENERGY.ads) : { ok: true };
+      if (needsAp && !en2.ok) return toast(en2.why, "bad"), void ue("bad", 0.4);
+      needsAp && state.ap < ADS_AP || (state = spendEnergy({ ...state, marketingTier: id, ap: state.ap - (needsAp ? ADS_AP : 0) }, needsAp ? GROWTH_ENERGY.ads : 0), toast(id === "none" ? "Ads switched off" : `${t.name} booked`, "good"), ue(id === "none" ? "tap" : "cash"), Oe(state), save(), render());
     }));
   };
   render();
@@ -8079,6 +8408,10 @@ function clickCenter() {
   it ? goTo(it) : nearest && nearest.run();
 }
 function ff(cx, cy) {
+  if (bubble.on && dialogOpen) {
+    bubble.advance?.();
+    return;
+  }
   if (!world || !player || dialogOpen || panelOpen || busy || closing || traveling) return;
   let o = canvas2.getBoundingClientRect(), nx = (cx - o.left) / o.width * 2 - 1, ny = -((cy - o.top) / o.height) * 2 + 1, it = pickAt(nx, ny);
   if (it) {
@@ -8250,10 +8583,11 @@ function frame() {
   wf(), nf(dt), Tf(dt);
   let o = world;
   if (player && mode === "play") {
+    state && (player.speed = WALK * energyTier(state.energy).pace);
     let mx = 0, mz = 0;
     if (!dialogOpen && !panelOpen && !mapOpen && !busy && !seatScene && !traveling && ((keys.has("w") || keys.has("arrowup")) && (mz -= 1), (keys.has("s") || keys.has("arrowdown")) && (mz += 1), (keys.has("a") || keys.has("arrowleft")) && (mx -= 1), (keys.has("d") || keys.has("arrowright")) && (mx += 1)), mx || mz) {
       pending = null, player.stop();
-      let len = Math.hypot(mx, mz), yaw = view === "first" ? fpYaw + Math.PI : cam.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw), dx = (mx * cy + mz * sy) / len, dz = (-mx * sy + mz * cy) / len, sp = keys.has("shift") ? RUN : WALK + 0.6, p = { x: player.x + dx * sp * dt, z: player.z + dz * sp * dt };
+      let len = Math.hypot(mx, mz), yaw = view === "first" ? fpYaw + Math.PI : cam.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw), dx = (mx * cy + mz * sy) / len, dz = (-mx * sy + mz * cy) / len, sp = (keys.has("shift") ? RUN : WALK + 0.6) * energyTier(state.energy).pace, p = { x: player.x + dx * sp * dt, z: player.z + dz * sp * dt };
       collide(p, 0.28, o.colliders);
       for (let m of people) {
         if (m === player) continue;
@@ -8312,7 +8646,7 @@ function frame() {
   }
   markerMesh && gA > 0 && (gA -= dt, markerMesh.material.opacity = Math.max(0, gA), markerMesh.scale.setScalar(1 + (0.8 - gA) * 0.6), gA <= 0 && markerMesh.removeFromParent());
   let pInside = !!player && mode === "play" && insideShop(player.x, player.z);
-  o.update(dt, cam.target, camera.position, pInside, player ? player.root.position : cam.target), camera.updateMatrixWorld(), updatePrompt(), updateTags(), minimapT -= dt, minimapT <= 0 && (minimapT = 0.1, updateMinimap()), Ee && gfx === "high" ? Ee.render(dt) : renderer.render(o.scene, camera), zo.lastWork = performance.now() - e;
+  o.update(dt, cam.target, camera.position, pInside, player ? player.root.position : cam.target), camera.updateMatrixWorld(), updatePrompt(), updateTags(), updateBubble(), minimapT -= dt, minimapT <= 0 && (minimapT = 0.1, updateMinimap()), Ee && gfx === "high" ? Ee.render(dt) : renderer.render(o.scene, camera), zo.lastWork = performance.now() - e;
 }
 var minimapT = 0, previewOwner = null, PRESET_LOOKS = [
   ...OWNER_PRESETS.map((p) => ({ ...p.look, accessory: void 0, sleeves: "long", pants: "#2d3440" })),
@@ -8529,7 +8863,7 @@ function Pf(e) {
 }
 var Jt = { open: false };
 function Df() {
-  let e = state, t = businessOf(e.business), o = scoreGame(e), A = Zr(o.valuation, e), a = mf(o.valuation, e), s = A ? Math.max(3, Math.min(100, (o.valuation - a) / (A.at - a) * 100)) : 100, r = Math.round(t.renovationCost * e.macro.cpi), n = Math.round(t.productLineCost * e.macro.cpi), i = !!Wr[e.business], l = e.storeTier >= MAX_STORE_TIER ? null : e.storeTier + 1, u = e.renovationMonthsLeft > 0 ? `Under construction: ${e.renovationMonthsLeft} month${e.renovationMonthsLeft > 1 ? "s" : ""} to go` : l ? e.cash < r ? `Need ${money(r)} cash` : e.ap < $A ? `Need ${$A} AP (work the shop to earn AP)` : "" : "Fully renovated", f = e.productLines >= MAX_PRODUCT_LINES ? "Menu is full" : e.cash < n ? `Need ${money(n)} cash` : e.ap < _A ? `Need ${_A} AP (work the shop to earn AP)` : "", g = (MARKETING_TIERS.find((h) => h.id === e.marketingTier) || {}).name || "None", c = l === 2 ? i ? "an outdoor patio with tables your customers will use" : "outdoor benches and planters" : l === 3 ? "more outdoor seating, planters and string lights" : "", v = Math.round(TIER_CAPACITY_MULT[e.storeTier - 1] * 100), m = l ? Math.round(TIER_CAPACITY_MULT[l - 1] * 100) : 0, P = e.milestones || [];
+  let e = state, t = businessOf(e.business), o = scoreGame(e), A = Zr(o.valuation, e), a = mf(o.valuation, e), s = A ? Math.max(3, Math.min(100, (o.valuation - a) / (A.at - a) * 100)) : 100, r = Math.round(t.renovationCost * e.macro.cpi), n = Math.round(t.productLineCost * e.macro.cpi), i = !!Wr[e.business], l = e.storeTier >= MAX_STORE_TIER ? null : e.storeTier + 1, u = e.renovationMonthsLeft > 0 ? `Under construction: ${e.renovationMonthsLeft} month${e.renovationMonthsLeft > 1 ? "s" : ""} to go` : l ? e.cash < r ? `Need ${money(r)} cash` : e.ap < $A ? `Need ${$A} AP (work the shop to earn AP)` : canSpendEnergy(e, GROWTH_ENERGY.renovate).ok ? "" : canSpendEnergy(e, GROWTH_ENERGY.renovate).why : "Fully renovated", f = e.productLines >= MAX_PRODUCT_LINES ? "Menu is full" : e.cash < n ? `Need ${money(n)} cash` : e.ap < _A ? `Need ${_A} AP (work the shop to earn AP)` : canSpendEnergy(e, GROWTH_ENERGY.product).ok ? "" : canSpendEnergy(e, GROWTH_ENERGY.product).why, g = (MARKETING_TIERS.find((h) => h.id === e.marketingTier) || {}).name || "None", c = l === 2 ? i ? "an outdoor patio with tables your customers will use" : "outdoor benches and planters" : l === 3 ? "more outdoor seating, planters and string lights" : "", v = Math.round(TIER_CAPACITY_MULT[e.storeTier - 1] * 100), m = l ? Math.round(TIER_CAPACITY_MULT[l - 1] * 100) : 0, P = e.milestones || [];
   return `
   <div class="g-head">
     <div class="g-val"><span class="lbl">Business value</span><b class="num">${money(o.valuation)}</b><span class="gchip" data-g="${o.grade}">${o.grade}</span></div>
@@ -8540,16 +8874,16 @@ function Df() {
   <h3 class="sec-h">Ways to grow</h3>
   <div class="g-rows">
     <div class="g-row"><div><b>Bigger shop</b> <span class="pill">Tier ${e.storeTier} of ${MAX_STORE_TIER}</span>
-      <small>${l ? `Room for ${Math.round((m / v - 1) * 100)}% more customers, plus ${c}. ${money(r)} + ${$A} AP, about two months of work.` : "Your shop is as big as it gets on this street."}</small></div>
+      <small>${l ? `Room for ${Math.round((m / v - 1) * 100)}% more customers, more seating inside, plus ${c}. ${money(r)} + ${$A} AP + ${GROWTH_ENERGY.renovate} energy. <b>You close for ${RENO_MONTHS} months</b> \u2014 no sales at all, rent still due, and only a skeleton crew on the payroll.` : "Your shop is as big as it gets on this street."}</small></div>
       <button class="primary g-btn" id="gReno" type="button" ${u ? "disabled" : ""}>Renovate</button>${u ? `<em>${esc(u)}</em>` : ""}</div>
     <div class="g-row"><div><b>New menu item</b> <span class="pill">${e.productLines} of ${MAX_PRODUCT_LINES}</span>
-      <small>Every sale earns about 6% more and regulars get excited. It shows up on your menu board with a star. ${money(n)} + ${_A} AP.</small></div>
+      <small>Every sale earns about 6% more and regulars get excited. It shows up on your menu board with a star. ${money(n)} + ${_A} AP + ${GROWTH_ENERGY.product} energy.</small></div>
       <button class="primary g-btn" id="gMenu" type="button" ${f ? "disabled" : ""}>Launch</button>${f ? `<em>${esc(f)}</em>` : ""}</div>
     <div class="g-row"><div><b>Advertising</b> <span class="pill">Now: ${esc(g)}</span>
-      <small>More people walk in. Signs and banners go up outside your shop. ${ADS_AP} AP to book, plus a monthly cost.</small></div>
+      <small>More people walk in. Signs and banners go up outside your shop. ${ADS_AP} AP + ${GROWTH_ENERGY.ads} energy to book, plus a monthly cost.</small></div>
       <button class="secondary g-btn" id="gAds" type="button">Book ads</button></div>
     <div class="g-row"><div><b>Bank loan</b> <span class="pill">Owed: ${money(e.loan)}</span>
-      <small>Borrow to grow faster, then pay it down. Loans lower your value until they're repaid. ${LOAN_AP} AP to borrow.</small></div>
+      <small>Borrow to grow faster, then pay it down. Loans lower your value until they're repaid. ${LOAN_AP} AP + ${GROWTH_ENERGY.loan} energy to borrow.</small></div>
       <button class="secondary g-btn" id="gBank" type="button">Visit the bank</button></div>
     <div class="g-row"><div><b>Reputation</b> <span class="pill">${Math.round(e.reputation)} / 100</span>
       <small>Good decisions, a clean shop and happy staff raise it. Higher reputation brings more customers and multiplies your value.</small></div>
@@ -8568,10 +8902,14 @@ function No() {
     });
     Jt.open = true, t.classList.add("g-panel"), t.querySelector("#gReno")?.addEventListener("click", () => {
       let o = renovate(state);
-      o === state || state.ap < $A || (state = { ...o, ap: state.ap - $A }, toast("Renovation started. Two months of dust, then a bigger shop.", "good"), ue("cash"), Oe(state), save(), applyWorldState(), e());
+      let en3 = canSpendEnergy(state, GROWTH_ENERGY.renovate);
+      if (!en3.ok) return toast(en3.why, "bad"), void ue("bad", 0.4);
+      o === state || state.ap < $A || (state = spendEnergy({ ...o, ap: state.ap - $A }, GROWTH_ENERGY.renovate), toast(`Renovation started. Closed for ${RENO_MONTHS} months, then a bigger shop.`, "good"), ue("cash"), Oe(state), save(), applyWorldState(), e());
     }), t.querySelector("#gMenu")?.addEventListener("click", () => {
       let o = launchProductLine(state);
-      o === state || state.ap < _A || (state = { ...o, ap: state.ap - _A }, toast("New item on the menu. Look for the star on your menu board.", "good"), ue("cash"), Oe(state), save(), applyWorldState(), e());
+      let en4 = canSpendEnergy(state, GROWTH_ENERGY.product);
+      if (!en4.ok) return toast(en4.why, "bad"), void ue("bad", 0.4);
+      o === state || state.ap < _A || (state = spendEnergy({ ...o, ap: state.ap - _A }, GROWTH_ENERGY.product), toast("New item on the menu. Look for the star on your menu board.", "good"), ue("cash"), Oe(state), save(), applyWorldState(), e());
     }), t.querySelector("#gAds")?.addEventListener("click", () => {
       Jt.open = false, openAds();
     }), t.querySelector("#gBank")?.addEventListener("click", () => {
@@ -8687,6 +9025,89 @@ function Mf(e, t) {
     }
   }
 }
+// What the renovation actually buys you, inside, where you work. Tier 1 is a
+// half-empty room; tier 2 fills the window and the floor; tier 3 adds a
+// communal table and lights the room properly.
+function stool(w, g, x, z, h) {
+  let seat = mat("#6b4a33", 0.7), leg = mat("#2f3236", 0.5, 0.4), n = new THREE7.Group();
+  n.position.set(x, 0, z), n.rotation.y = h, g.add(n), w.cyl(0.19, 0.17, 0.05, seat, 0, 0.66, 0, n, 14), w.cyl(0.03, 0.04, 0.66, leg, 0, 0, 0, n, 8), w.cyl(0.16, 0.16, 0.025, leg, 0, 0.02, 0, n, 12), w.cyl(0.13, 0.13, 0.02, leg, 0, 0.26, 0, n, 10);
+}
+function pendant(w, g, x, z, y = 2.95) {
+  let bulb = new THREE7.MeshStandardMaterial({ color: "#fff2d0", emissive: "#ffcc80", emissiveIntensity: 1.3, roughness: 0.4 });
+  w.cyl(0.008, 0.008, y - 1.9, mat("#222", 0.5), x, 1.9, z, g, 4);
+  let shade = new THREE7.Mesh(new THREE7.ConeGeometry(0.2, 0.22, 16, 1, true), new THREE7.MeshStandardMaterial({ color: "#2b2b2b", roughness: 0.5, metalness: 0.5, side: THREE7.DoubleSide }));
+  shade.position.set(x, 1.82, z), g.add(shade);
+  let b = new THREE7.Mesh(new THREE7.SphereGeometry(0.055, 10, 8), bulb);
+  b.position.set(x, 1.74, z), g.add(b);
+}
+// Seats added after the world is built have to be registered, once, or the
+// customers will not know they exist.
+function solidHere(w, x0, z0, x1, z1) {
+  let b = { x0: Math.min(x0, x1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), z1: Math.max(z0, z1) };
+  w.colliders.push(b), w.nav?.addBox?.(b, 0.15);
+}
+function addSeat(w, x, z, h, y, ax, az) {
+  w.seats.push({ x, z, h, y, sit: true, taken: false, approach: { x: ax, z: az } });
+}
+function shopInside(w, tier, biz) {
+  if (Me.inside && (Me.inside.removeFromParent(), Me.inside = null), tier < 2) return;
+  let g = new THREE7.Group();
+  w.scene.add(g), Me.inside = g;
+  let seated = biz === "restaurant" || biz === "coffee" || biz === "bakery",
+    bar = mat("#7a5636", 0.7), steel = mat("#2f3236", 0.5, 0.4),
+    key = (k) => Me.insideSeats.has(k) ? false : (Me.insideSeats.add(k), true);
+  // a counter in the window, both sides of the door, facing the street
+  for (let [x0, x1] of [[-6, -1.5], [1.5, 5.6]]) {
+    let cx = (x0 + x1) / 2, cw = x1 - x0;
+    // a solid base, not a plank on legs: it has to read as cabinetry
+    w.box(cw - 0.12, 0.95, 0.34, mat("#5d4228", 0.85), cx, 0, 0.52, g);
+    w.box(cw, 0.08, 0.46, mat("#caa876", 0.5), cx, 0.95, 0.5, g);
+    w.box(cw - 0.12, 0.06, 0.36, mat("#4a3420", 0.8), cx, 0.1, 0.52, g, false);
+    for (let bx of [x0 + 0.3, cx, x1 - 0.3]) w.box(0.05, 0.16, 0.3, steel, bx, 0.6, 0.36, g, false);
+    let n = Math.max(2, Math.round(cw / 1.1));
+    for (let i = 0; i < n; i++) {
+      let sx = x0 + 0.45 + i * (cw - 0.9) / (n - 1);
+      stool(w, g, sx, 0.04, Math.PI), key(`bar${sx.toFixed(2)}`) && addSeat(w, sx, 0.04, Math.PI, 0.66, sx, -0.62);
+    }
+    solidHere(w, x0, 0.28, x1, 0.72);
+  }
+  // the floor gets the tables it was always big enough for
+  let adds = seated ? tier >= 3 ? [[-0.9, -4.5], [-0.9, -2.1]] : [[-0.9, -3.3]] : [];
+  for (let [x, z] of adds) {
+    bf(w, g, x, z), _r(w, g, x - 0.78, z, Math.PI / 2), _r(w, g, x + 0.78, z, -Math.PI / 2);
+    solidHere(w, x - 0.4, z - 0.4, x + 0.4, z + 0.4);
+    key(`t${x},${z}`) && (addSeat(w, x - 0.72, z, Math.PI / 2, 0.47, x - 1.4, z), addSeat(w, x + 0.72, z, -Math.PI / 2, 0.47, x + 1.4, z));
+    pendant(w, g, x, z);
+  }
+  if (tier >= 3 && seated) {
+    // a run of banquette down the left window: the middle of the room has to
+    // stay clear, it is the way through to the back.
+    let z = -1.2, pad = mat("#7a3f3a", 0.85), frame = mat("#5d4228", 0.85);
+    w.box(2.7, 0.42, 0.5, frame, -4.65, 0, z, g), w.box(2.7, 0.12, 0.5, pad, -4.65, 0.42, z, g, false), w.box(2.7, 0.62, 0.14, pad, -4.65, 0.54, z - 0.18, g, false);
+    solidHere(w, -6, z - 0.3, -3.3, z + 0.28);
+    for (let tx of [-5.45, -3.85]) {
+      bf(w, g, tx, z + 0.62), solidHere(w, tx - 0.36, z + 0.26, tx + 0.36, z + 0.98);
+      _r(w, g, tx, z + 1.42, Math.PI);
+      key(`bq${tx}`) && (addSeat(w, tx, z + 0.1, 0, 0.54, tx, z + 1.9), addSeat(w, tx, z + 1.3, Math.PI, 0.47, tx, z + 2));
+      pendant(w, g, tx, z + 0.62);
+    }
+  }
+  if (!seated) {
+    // standing trades get the room worked harder instead of seated
+    let shelf = mat("#dfe3e6", 0.6, 0.2), tins = ["#d94a3a", "#f0c23c", "#3d8fd6", "#4caf6a", "#ffffff", "#ff8a3d"];
+    if (biz === "convenience") for (let x of tier >= 3 ? [0.2, -1.6] : [0.2]) {
+      w.box(0.7, 1.55, 3.4, shelf, x, 0, -3.2, g), solidHere(w, x - 0.35, -4.9, x + 0.35, -1.5);
+      for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) for (let o2 of [-0.36, 0.36]) w.box(0.08, 0.3, 0.4, mat(tins[(i + r * 2 + (o2 > 0 ? 3 : 0)) % tins.length], 0.6), x + o2, 0.2 + r * 0.48, -4.6 + i * 0.55, g, false);
+      pendant(w, g, x, -3.2, 3.1);
+    }
+    if (biz === "barber") for (let z of tier >= 3 ? [-6.6, 0.9] : [0.9]) {
+      Ef(w, g, 3.4, z), solidHere(w, 2.6, z - 0.3, 4.2, z + 0.3);
+      for (let sx of [2.95, 3.85]) key(`w${sx},${z}`) && addSeat(w, sx, z, 0, 0.47, sx, z + 0.75);
+      pendant(w, g, 3.4, z);
+    }
+  }
+  batch(g);
+}
 function yf(e, t, o) {
   let A = !!Wr[o], a = t >= 3 ? [-4.4, -2.6, 2.6, 4.4] : [-4.4, 4.4], s = new THREE7.Group();
   Me.patio && (Me.patio.removeFromParent(), Me.patio = null), e.scene.add(s);
@@ -8734,10 +9155,12 @@ function kf() {
     adsKey: "",
     adsGroup: null,
     patio: null,
-    seated: /* @__PURE__ */ new Set()
+    inside: null,
+    seated: /* @__PURE__ */ new Set(),
+    insideSeats: /* @__PURE__ */ new Set()
   });
   let e = state.storeTier || 1;
-  e !== Me.tier && (e >= 2 && yf(world, e, state.business), Me.tier = e);
+  e !== Me.tier && (e >= 2 && yf(world, e, state.business), shopInside(world, e, state.business), Me.tier = e);
   let t = `${state.marketingTier}|${state.business}`;
   t !== Me.adsKey && (xf(world, state.marketingTier, state.business), Me.adsKey = t);
 }

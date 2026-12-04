@@ -58,6 +58,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 #cash { font-size: 19px; font-weight: 600; }
 #cash.neg { color: var(--loss); }
 .meter { width: 64px; height: 6px; border-radius: 3px; background: var(--ink-3); overflow: hidden; }
+.e-state { display: block; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; color: var(--muted); margin-top: 3px; white-space: nowrap; }
+.e-state[data-tier="tired"] { color: var(--alert); }
+.e-state[data-tier="worn"] { color: var(--alert); }
+.e-state[data-tier="empty"], .e-state[data-tier="spent"] { color: var(--loss); }
 .meter > i { display: block; height: 100%; background: var(--cash); border-radius: 3px; transition: width .4s; }
 .stat { font-size: 13px; white-space: nowrap; }
 #hud-right { display: flex; gap: 8px; }
@@ -128,6 +132,25 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 #slate .lbl { color: var(--paper-muted); }
 #slate p { margin: 6px 0 4px; font-style: italic; font-size: 15.5px; line-height: 1.5; }
 
+/* ---------- dialogue: a bubble over their head, then a paper card ---------- */
+#bubble {
+  position: absolute; left: 0; top: 0; max-width: min(330px, 74vw); z-index: 6;
+  background: var(--paper); color: var(--paper-ink); border-radius: 14px;
+  padding: 10px 14px 10px; box-shadow: 0 12px 34px rgba(0,0,0,0.45);
+  font-size: 15.5px; line-height: 1.45; white-space: pre-line; cursor: pointer;
+  pointer-events: auto; will-change: transform;
+}
+#bubble::after {
+  content: ""; position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%);
+  border: 9px solid transparent; border-top-color: var(--paper); border-bottom: 0;
+}
+#bubble.adrift::after { display: none; }
+#bubble .who {
+  display: block; font-family: var(--f-display); font-weight: 800; font-size: 11px;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--paper-muted); margin-bottom: 3px;
+}
+#bubble .more { display: block; font-size: 11.5px; color: var(--paper-muted); margin-top: 7px; }
+
 /* ---------- dialogue: a paper card ---------- */
 #dialog {
   position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); transform: translateX(-50%);
@@ -139,7 +162,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 #dialog .who b { font-family: var(--f-display); font-size: 19px; font-weight: 800; }
 #dialog .who span { color: var(--paper-muted); font-size: 13.5px; }
 #dialog .title { margin-left: auto; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-muted); text-align: right; }
-#dialog .line { padding: 10px 18px 6px; font-size: 17.5px; line-height: 1.55; min-height: 3.2em; cursor: pointer; white-space: pre-line; }
+#dialog .line { padding: 10px 18px 6px; font-size: 17.5px; line-height: 1.55; min-height: 3.2em; cursor: pointer; white-space: pre-line; flex: 0 1 auto; overflow-y: auto; max-height: 38vh; }
 #dialog .more { padding: 0 18px 12px; font-size: 12px; color: var(--paper-muted); }
 #dialog .opts { display: grid; border-top: 1px dashed var(--rule); overflow-y: auto; }
 #dialog .opt {
@@ -432,6 +455,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
   <canvas id="view" tabindex="0" aria-label="3D view of your shop and the street"></canvas>
   <div id="loading">Building the street…</div>
   <div id="labels"></div>
+  <div id="bubble" hidden></div>
 
   <div id="hud" hidden>
     <div id="ledger" class="hud-card">
@@ -439,7 +463,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
       <div><span class="lbl">Cash</span><span id="cash" class="num">$20,000</span></div>
       <div class="hide-sm hide-md"><span class="lbl">Reputation</span><span class="stat num" id="rep">50</span></div>
       <div id="valueCell" title="Your business value and grade. Press G for your growth plan."><span class="lbl">Value</span><span class="stat num"><span id="bizValue">$25k</span><span class="gchip" id="bizGrade" data-g="D">D</span></span></div>
-      <div><span class="lbl">Energy</span><span class="meter"><i id="energy" style="width:100%"></i></span></div>
+      <div><span class="lbl">Energy</span><span class="meter"><i id="energy" style="width:100%"></i></span><b id="energyState" class="e-state">Fresh</b></div>
       <div><span class="lbl">AP</span><span class="stat num" id="ap">0</span></div>
     </div>
     <div id="hud-right">
