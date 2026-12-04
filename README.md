@@ -127,6 +127,35 @@ Settings (environment variables on the host): `ALLOWED_ORIGIN` locks CORS to you
 The free plan puts an idle server to sleep. The game wakes it when the page opens, and the first answer after a
 long idle can still take up to a minute.
 
+### Playtest telemetry
+
+Off unless you build with an address, the same way the mentor works. With `TELEMETRY_URL` set, the game posts four
+anonymous events to `POST /telemetry` on your server: `start`, `month` (every month you close), `end`, and `leave`
+(when the tab closes mid-run, which is the one that tells you where people stop).
+
+    TELEMETRY_URL=https://<your-service>.onrender.com npm run build:live
+
+Each event carries an anonymous run id, an anonymous per-browser player id kept in `localStorage`, and the numbers
+on your books. **The name the player types is never sent** — it goes on the shop sign and could be a real name. The
+server stores only the fields on its own allowlist, so a future client change cannot start recording something new
+by accident.
+
+Read the funnel at `GET /telemetry/summary`: runs, players, how far the median run got, how long they played, splits
+by business, location, run length and grade, and where runs were abandoned. Set `TELEMETRY_TOKEN` and call it as
+`/telemetry/summary?t=<token>` to keep it private.
+
+Events append to `telemetry.jsonl` next to the server. **On a host with an ephemeral filesystem, including Render's
+free plan, that file is wiped by every deploy and restart.** Point `TELEMETRY_DIR` at a persistent disk, or pull the
+summary before you ship a new build. `TELEMETRY_PER_MIN` caps events per IP per minute (default 120).
+
+### Accounts are off by default
+
+`POST /auth/*`, `/runs`, `/streak` and `/leaderboard` answer 404 unless you set `ENABLE_ACCOUNTS=1`. They are the
+Expo 2D app's surface, the 3D game never calls them, and as written they take the player's word for `best_cash` and
+have no real email send, so a public leaderboard built on them would be forgeable. The mentor and telemetry work
+with accounts switched off. `DEV_LOGIN_CODES=1` returns the six-digit login code in the HTTP response for local
+work; never set it on a hosted server, as it lets anyone sign in as any address.
+
 ## 3D game source (`web3d/live`)
 
 The 3D game players see is the Oct 11 build, whose source was never committed. It was recovered from the

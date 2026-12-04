@@ -139,7 +139,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 #dialog .who b { font-family: var(--f-display); font-size: 19px; font-weight: 800; }
 #dialog .who span { color: var(--paper-muted); font-size: 13.5px; }
 #dialog .title { margin-left: auto; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-muted); text-align: right; }
-#dialog .line { padding: 10px 18px 6px; font-size: 17.5px; line-height: 1.55; min-height: 3.2em; cursor: pointer; }
+#dialog .line { padding: 10px 18px 6px; font-size: 17.5px; line-height: 1.55; min-height: 3.2em; cursor: pointer; white-space: pre-line; }
 #dialog .more { padding: 0 18px 12px; font-size: 12px; color: var(--paper-muted); }
 #dialog .opts { display: grid; border-top: 1px dashed var(--rule); overflow-y: auto; }
 #dialog .opt {
@@ -171,6 +171,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .fig { background: var(--ink-2); border-radius: var(--r); padding: 10px 12px; }
 .fig b { display: block; font-family: var(--f-mono); font-size: 19px; font-weight: 600; margin-top: 2px; }
+.fig small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.3; }
+.fit { border: 1px solid var(--line); border-radius: var(--r); padding: 11px 14px 12px; display: grid; gap: 9px; }
+.fit > .lbl { font-family: var(--f-display); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.fit .note { margin: 0; font-size: 13.5px; line-height: 1.42; color: var(--muted); }
+.fit-rows { margin: 0; display: grid; gap: 0; }
+.fit-rows > div { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 6px 0; border-bottom: 1px dotted var(--line); }
+.fit-rows > div:last-child { border-bottom: 0; }
+.fit-rows dt { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fit-rows dd { margin: 0; font-family: var(--f-mono); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .pos { color: var(--cash); } .neg { color: var(--loss); }
 table.pl { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.pl td { padding: 5px 0; border-bottom: 1px dotted var(--line); }
@@ -355,6 +364,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
 @media (max-width: 640px) { #coach .c-loop { grid-template-columns: 1fr; } #coach.welcome h4 { font-size: 21px; } }
 /* keep the top bar on one line on smaller laptop screens */
 .hud-btn { white-space: nowrap; }
+.hud-btn .short { display: none; }
 @media (max-width: 1180px) { .hud-btn .key { display: none; } }
 @media (max-width: 1040px) { #ledger .hide-md { display: none; } #ledger > div { padding: 8px 10px; } }
 
@@ -368,6 +378,28 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
   .hud-btn { padding: 8px 10px; font-size: 13px; }
   #setup { background: rgba(19,26,33,0.94); }
   #setup .inner { padding-left: 0; }
+#setup .wiz { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; max-width: 560px; gap: 0; }
+.wiz-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; }
+.wiz-top h1 { margin: 0; font-family: var(--f-display); font-weight: 800; font-size: 26px; letter-spacing: -0.01em; line-height: 1; }
+.wiz-top h1 em { font-style: normal; color: var(--accent); }
+.ghost { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ghost:hover { border-color: var(--accent); }
+.wiz-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; margin: 14px 0 0; flex: none; }
+.wiz-bar i { height: 3px; border-radius: 2px; background: var(--ink-2); }
+.wiz-bar i.done { background: rgba(242,182,50,0.45); }
+.wiz-bar i.now { background: var(--accent); }
+/* align-items: start matters: .wiz-crumbs scrolls sideways, and a stretched
+   scroll container collapses its grid row to the scrollbar gutter (6px). */
+.wiz-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 12px; align-content: start; align-items: start; padding: 16px 0; -webkit-overflow-scrolling: touch; }
+.wiz-head { display: grid; gap: 2px; }
+.wiz-head h2 { margin: 2px 0 0; font-family: var(--f-display); font-weight: 700; font-size: 21px; line-height: 1.15; }
+.wiz-head p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.wiz-crumbs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.wiz-crumbs::-webkit-scrollbar { display: none; }
+.crumb { border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.wiz-foot { flex: none; display: flex; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.wiz-foot button { flex: 1 1 0; min-width: 0; }
+.wiz-foot button:disabled { opacity: 0.35; cursor: default; }
   #dialog .line { font-size: 16px; }
   #dialog .title { order: -1; flex-basis: 100%; margin-left: 0; text-align: left; }
   #monthLine { display: none; }
@@ -381,8 +413,13 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
   #help { top: calc(env(safe-area-inset-top, 0px) + 112px); }
   .meter { width: 44px; }
   #slate { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); }
-  #hud { gap: 6px; }
+  #hud { gap: 6px; padding-left: 12px; padding-right: 12px; }
   #hud-right { gap: 6px; }
+}
+/* six buttons once a mentor is configured; only the view label is long enough to matter */
+@media (max-width: 430px) {
+  .hud-btn .long { display: none; }
+  .hud-btn .short { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tag .bang { animation: none; }
@@ -407,7 +444,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
     </div>
     <div id="hud-right">
       <button class="hud-card hud-btn" id="btnMap" type="button">Map<kbd class="key">M</kbd></button>
-      <button class="hud-card hud-btn" id="btnView" type="button" aria-pressed="false">1st person<kbd class="key">V</kbd></button>
+      <button class="hud-card hud-btn" id="btnView" type="button" aria-pressed="false"><span class="long">1st person</span><span class="short">1st</span><kbd class="key">V</kbd></button>
       <button class="hud-card hud-btn" id="btnGrow" type="button">Grow<kbd class="key">G</kbd></button>
       <button class="hud-card hud-btn" id="btnBooks" type="button">Books<kbd class="key">B</kbd></button>
       <button class="hud-card hud-btn" id="btnHelp" type="button" aria-expanded="false">?<kbd class="key">H</kbd></button>

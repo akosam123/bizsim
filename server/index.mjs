@@ -15,7 +15,7 @@
  * a few players; a real deployment wants Postgres.
  */
 import { createServer } from 'node:http';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync } from 'node:fs';
 import { randomUUID, randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -23,6 +23,8 @@ import { dirname, join } from 'node:path';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DB_PATH = join(HERE, 'data.json');
 const PORT = Number(process.env.PORT || 8787);
+// Returns the six-digit login code in the HTTP response. Local development only.
+const DEV_CODES = process.env.DEV_LOGIN_CODES === '1';
 
 /* ---------------------------------------------------------------- mentor -- */
 // The AI mentor: POST /mentor { mode, snapshot, question? } -> { message, recommendations? }.
@@ -82,6 +84,43 @@ async function runMentor(req) {
   return null;
 }
 
+/* ------------------------------------------------------------- telemetry -- */
+// Playtest events from the 3D game: one JSON object per line, append only.
+// TELEMETRY_DIR should point at a persistent disk when the host has one; on a
+// host with an ephemeral filesystem this file is lost on every deploy, so pull
+// it (or GET /telemetry/summary) before shipping a new build.
+const TEL_DIR = process.env.TELEMETRY_DIR || HERE;
+const TEL_PATH = join(TEL_DIR, 'telemetry.jsonl');
+const TEL_PER_MIN = Number(process.env.TELEMETRY_PER_MIN || 120);
+const telHits = new Map();
+function telLimited(ip) {
+  const now = Date.now();
+  const h = telHits.get(ip);
+  if (!h || now > h.reset) { telHits.set(ip, { n: 1, reset: now + 60_000 }); return false; }
+  h.n += 1;
+  return h.n > TEL_PER_MIN;
+}
+const TEL_EVENTS = new Set(['start', 'month', 'end', 'leave']);
+// Only these keys are ever stored. Anything else the client sends is dropped,
+// so a future client change cannot start recording something it shouldn't.
+const TEL_KEYS = [
+  'event', 'run', 'player', 'at', 'business', 'location', 'length', 'months', 'minutes',
+  'month', 'revenue', 'profit', 'cash', 'stock', 'stockBought', 'waste', 'customers',
+  'reputation', 'morale', 'condition', 'loan', 'share', 'decisions', 'bankrupt',
+  'grade', 'valuation', 'playMs', 'w', 'h', 'touch',
+];
+function telClean(body) {
+  const out = {};
+  for (const k of TEL_KEYS) {
+    const v = body[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (typeof v === 'boolean') out[k] = v;
+    else if (typeof v === 'string') out[k] = v.slice(0, 40);
+  }
+  return out;
+}
+
 const blank = { profiles: {}, runs: {}, days: [], codes: {}, sessions: {} };
 let db = existsSync(DB_PATH) ? JSON.parse(readFileSync(DB_PATH, 'utf8')) : { ...blank };
 for (const k of Object.keys(blank)) db[k] ??= blank[k];
@@ -129,18 +168,78 @@ const userFor = (req) => {
   return id ? db.profiles[id] : null;
 };
 
+const corsHeaders = () => ({
+  'access-control-allow-origin': process.env.ALLOWED_ORIGIN || '*',   // set ALLOWED_ORIGIN to your site's address when hosting
+  'access-control-allow-headers': 'content-type, authorization',
+  'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
+  'access-control-max-age': '86400',
+});
+
 const send = (res, code, body) => {
-  const payload = JSON.stringify(body ?? {});
-  res.writeHead(code, {
-    'content-type': 'application/json',
-    'access-control-allow-origin': process.env.ALLOWED_ORIGIN || '*',   // set ALLOWED_ORIGIN to your site's address when hosting
-    'access-control-allow-headers': 'content-type, authorization',
-    'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
-  });
-  res.end(payload);
+  // A 204 must not carry a body, and the browser drops the whole preflight if
+  // it does. sendBeacon telemetry depends on that preflight succeeding.
+  if (code === 204) { res.writeHead(204, corsHeaders()); return res.end(); }
+  res.writeHead(code, { 'content-type': 'application/json', ...corsHeaders() });
+  res.end(JSON.stringify(body ?? {}));
 };
 
 const routes = {
+  /* ----------------------------------------------------------- telemetry -- */
+  'POST /telemetry': (req, res, body) => {
+    const ip = req.socket.remoteAddress || '?';
+    if (telLimited(ip)) return send(res, 429, { error: 'Slow down.' });
+    if (!TEL_EVENTS.has(String(body.event || ''))) return send(res, 400, { error: 'Unknown event.' });
+    try {
+      mkdirSync(TEL_DIR, { recursive: true });
+      appendFileSync(TEL_PATH, JSON.stringify({ ...telClean(body), seen: new Date().toISOString() }) + '\n');
+    } catch (e) {
+      console.error('[telemetry] could not append:', e.message);
+    }
+    return send(res, 204, {});
+  },
+
+  // A funnel you can read in a browser, so the numbers are usable without
+  // downloading anything. Set TELEMETRY_TOKEN and pass ?t= to keep it private.
+  'GET /telemetry/summary': (req, res) => {
+    const want = process.env.TELEMETRY_TOKEN || '';
+    const got = new URL(req.url, 'http://x').searchParams.get('t') || '';
+    if (want && got !== want) return send(res, 401, { error: 'Not allowed.' });
+    let lines = [];
+    try { lines = readFileSync(TEL_PATH, 'utf8').trim().split('\n').filter(Boolean); } catch { }
+    const ev = [];
+    for (const l of lines) { try { ev.push(JSON.parse(l)); } catch { } }
+    const runs = new Map();
+    for (const e of ev) {
+      if (!e.run) continue;
+      const r = runs.get(e.run) || { run: e.run, player: e.player, reached: 0, events: 0 };
+      r.events += 1;
+      if (e.event === 'start') { r.business = e.business; r.location = e.location; r.length = e.length; r.months = e.months; r.touch = e.touch; }
+      if (typeof e.month === 'number') r.reached = Math.max(r.reached, e.month);
+      if (typeof e.playMs === 'number') r.playMs = Math.max(r.playMs || 0, e.playMs);
+      if (e.event === 'end') { r.ended = true; r.grade = e.grade; r.bankrupt = !!e.bankrupt; r.valuation = e.valuation; }
+      runs.set(e.run, r);
+    }
+    const all = [...runs.values()];
+    const tally = (key) => all.reduce((m, r) => (r[key] == null || (m[r[key]] = (m[r[key]] || 0) + 1), m), {});
+    const dropAt = all.reduce((m, r) => (r.ended || (m[r.reached] = (m[r.reached] || 0) + 1), m), {});
+    const finished = all.filter((r) => r.ended);
+    return send(res, 200, {
+      events: ev.length,
+      runs: all.length,
+      players: new Set(all.map((r) => r.player).filter(Boolean)).size,
+      started_on_touch: all.filter((r) => r.touch).length,
+      finished: finished.length,
+      bankrupt: finished.filter((r) => r.bankrupt).length,
+      median_months_reached: all.length ? all.map((r) => r.reached).sort((a, b) => a - b)[Math.floor(all.length / 2)] : 0,
+      median_minutes_played: all.length ? Math.round(all.map((r) => (r.playMs || 0) / 60000).sort((a, b) => a - b)[Math.floor(all.length / 2)]) : 0,
+      by_business: tally('business'),
+      by_location: tally('location'),
+      by_length: tally('length'),
+      by_grade: tally('grade'),
+      dropped_after_month: dropAt,
+    });
+  },
+
   /* ---------------------------------------------------------------- auth -- */
   'POST /auth/request-code': (req, res, body) => {
     const email = String(body.email || '').trim().toLowerCase();
@@ -149,8 +248,10 @@ const routes = {
     db.codes[email] = { code, expires: Date.now() + 10 * 60 * 1000 };
     save();
     console.log(`\n  login code for ${email}: ${code}\n`);
-    // dev only: a hosted backend emails this instead of returning it
-    return send(res, 200, { ok: true, devCode: code });
+    // Returning the code is a sign-in bypass for anyone who knows an address,
+    // so it only ever happens when you opt in locally. A hosted backend has to
+    // email it; until it does, accounts stay switched off (see ENABLE_ACCOUNTS).
+    return send(res, 200, DEV_CODES ? { ok: true, devCode: code } : { ok: true });
   },
 
   'POST /auth/verify': (req, res, body) => {
@@ -282,10 +383,21 @@ const routes = {
   },
 };
 
+// Accounts, runs and the leaderboard are reachable only when you ask for them.
+// They trust the client for best_cash and have no real email send, so leaving
+// them on in public would mean a forgeable leaderboard. The 3D game does not
+// use them at all; the mentor and telemetry work with these off.
+const ACCOUNTS_ON = process.env.ENABLE_ACCOUNTS === '1';
+const ACCOUNT_ROUTES = /^(POST \/auth|GET \/me|PATCH \/me|POST \/streak|POST \/runs|PATCH \/runs|GET \/leaderboard)/;
+
 createServer((req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   const path = req.url.split('?')[0].replace(/\/$/, '');
-  const handler = routes[`${req.method} ${path}`];
+  const key = `${req.method} ${path}`;
+  if (!ACCOUNTS_ON && ACCOUNT_ROUTES.test(key)) {
+    return send(res, 404, { error: 'Accounts are switched off on this server.' });
+  }
+  const handler = routes[key];
   if (!handler) return send(res, 404, { error: `No route for ${req.method} ${path}` });
 
   let raw = '';

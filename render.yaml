@@ -19,3 +19,7 @@ services:
         value: https://akosam123.github.io
       - key: MENTOR_DAILY_CAP   # most mentor answers per day, across all players
         value: "300"
+      - key: TELEMETRY_TOKEN    # add your own secret, then read /telemetry/summary?t=<it>
+        sync: false
+      # Accounts and the leaderboard stay off: they trust the client for scores
+      # and cannot send email yet. Set ENABLE_ACCOUNTS=1 only when that is fixed.

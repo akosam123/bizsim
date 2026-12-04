@@ -22,7 +22,10 @@ const overlayBuild = await build({
   target: 'es2020', write: false, charset: 'utf8', logLevel: 'warning',
 });
 const overlayJs = overlayBuild.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
-const overlay = `<script>\nwindow.BIZSIM_MENTOR_URL = ${JSON.stringify(process.env.MENTOR_URL || '')};\n${overlayJs}\n</script>`;
+// Both URLs are baked in at build time and default to empty, which switches the
+// feature off entirely. This block runs before the game module, so the game can
+// read BIZSIM_TELEMETRY_URL at startup.
+const overlay = `<script>\nwindow.BIZSIM_MENTOR_URL = ${JSON.stringify(process.env.MENTOR_URL || '')};\nwindow.BIZSIM_TELEMETRY_URL = ${JSON.stringify(process.env.TELEMETRY_URL || '')};\n${overlayJs}\n</script>`;
 
 const template = readFileSync(join(live, 'template.html'), 'utf8');
 const failSafe = readFileSync(join(live, 'failsafe.html'), 'utf8'); // must directly follow the module script

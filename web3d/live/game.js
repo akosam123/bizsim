@@ -1237,6 +1237,8 @@ var BUSINESSES = [
     emoji: "\u{1F37D}\uFE0F",
     baseTicket: 18,
     cogsRate: 0.38,
+    stockDays: 10,
+    spoilRate: 0.06,
     capture: 0.5,
     wagePerStaff: 2600,
     custPerStaffPerDay: 25,
@@ -1246,6 +1248,9 @@ var BUSINESSES = [
     rentMult: 1.15,
     accent: "#e05b4b",
     affinity: { locals: 1, commuters: 0.8, visitors: 1.3 },
+    incomeElasticity: 0.85,
+    loyaltyRampMonths: 4,
+    loyaltyFloor: 0.35,
     peakMonth: 12,
     seasonalAmp: 0.1
   },
@@ -1256,6 +1261,8 @@ var BUSINESSES = [
     emoji: "\u{1F3EA}",
     baseTicket: 9.5,
     cogsRate: 0.62,
+    stockDays: 30,
+    spoilRate: 0.01,
     capture: 0.9,
     wagePerStaff: 2200,
     custPerStaffPerDay: 80,
@@ -1265,6 +1272,9 @@ var BUSINESSES = [
     rentMult: 1,
     accent: "#3d9be9",
     affinity: { locals: 1, commuters: 1.25, visitors: 0.7 },
+    incomeElasticity: 0.2,
+    loyaltyRampMonths: 1.2,
+    loyaltyFloor: 0.8,
     peakMonth: 7,
     seasonalAmp: 0.06
   },
@@ -1275,6 +1285,8 @@ var BUSINESSES = [
     emoji: "\u2615",
     baseTicket: 7.5,
     cogsRate: 0.3,
+    stockDays: 12,
+    spoilRate: 0.04,
     capture: 0.65,
     wagePerStaff: 2300,
     custPerStaffPerDay: 60,
@@ -1284,6 +1296,9 @@ var BUSINESSES = [
     rentMult: 0.7,
     accent: "#b07d4f",
     affinity: { locals: 0.95, commuters: 1.35, visitors: 0.85 },
+    incomeElasticity: 0.55,
+    loyaltyRampMonths: 2.5,
+    loyaltyFloor: 0.5,
     peakMonth: 1,
     seasonalAmp: 0.12
   },
@@ -1294,6 +1309,8 @@ var BUSINESSES = [
     emoji: "\u{1F950}",
     baseTicket: 7,
     cogsRate: 0.28,
+    stockDays: 5,
+    spoilRate: 0.1,
     capture: 0.65,
     wagePerStaff: 2250,
     custPerStaffPerDay: 45,
@@ -1303,6 +1320,9 @@ var BUSINESSES = [
     rentMult: 0.75,
     accent: "#d9995b",
     affinity: { locals: 1.35, commuters: 1, visitors: 0.75 },
+    incomeElasticity: 0.5,
+    loyaltyRampMonths: 3,
+    loyaltyFloor: 0.45,
     peakMonth: 12,
     seasonalAmp: 0.14
   },
@@ -1313,6 +1333,8 @@ var BUSINESSES = [
     emoji: "\u{1F488}",
     baseTicket: 23,
     cogsRate: 0.08,
+    stockDays: 3,
+    spoilRate: 0,
     capture: 0.2,
     wagePerStaff: 2600,
     custPerStaffPerDay: 12,
@@ -1322,6 +1344,9 @@ var BUSINESSES = [
     rentMult: 0.5,
     accent: "#7a5fc7",
     affinity: { locals: 1.4, commuters: 0.9, visitors: 0.4 },
+    incomeElasticity: 0.9,
+    loyaltyRampMonths: 7,
+    loyaltyFloor: 0.2,
     peakMonth: 6,
     seasonalAmp: 0.08
   }
@@ -1336,6 +1361,7 @@ var BUSINESSES = [
     competitorPressure: 0.15,
     growthPerMonth: 4e-3,
     segmentMix: { locals: 0.75, commuters: 0.2, visitors: 0.05 },
+    incomeIndex: 0.78,
     populationCap: 900
   },
   {
@@ -1348,6 +1374,7 @@ var BUSINESSES = [
     competitorPressure: 0.5,
     growthPerMonth: 7e-3,
     segmentMix: { locals: 0.5, commuters: 0.4, visitors: 0.1 },
+    incomeIndex: 1,
     populationCap: 2200
   },
   {
@@ -1360,6 +1387,7 @@ var BUSINESSES = [
     competitorPressure: 0.85,
     growthPerMonth: 0.01,
     segmentMix: { locals: 0.35, commuters: 0.45, visitors: 0.2 },
+    incomeIndex: 1.38,
     populationCap: 5e3
   }
 ], SEGMENTS = [
@@ -1412,6 +1440,27 @@ function locationOf(id) {
 }
 function priceLevelOf(id) {
   return PRICE_LEVELS.find((p) => p.id === id);
+}
+// What the neighbourhood lets you charge. A haircut or a dinner tracks local
+// income closely (high incomeElasticity); a packaged drink barely moves at all.
+// This is why the same barbershop is a $18 cut in Quiet Town and a $31 cut downtown.
+function localTicketMult(biz, loc) {
+  return 1 + (loc.incomeIndex - 1) * biz.incomeElasticity;
+}
+// How much of your regular-customer conversion you are actually getting yet.
+// A corner store earns a regular on the first visit; a barber earns one over
+// months of the same hands doing the same cut. Somewhere with endless choice
+// (downtown) stretches that out further, because people keep shopping around.
+// Starts at the business's floor and climbs toward 1 the longer you trade.
+function loyaltyRamp(biz, loc, monthsTrading) {
+  let tau = biz.loyaltyRampMonths * (0.6 + loc.competitorPressure),
+    ramp = 1 - Math.exp(-Math.max(0, monthsTrading) / tau);
+  return biz.loyaltyFloor + (1 - biz.loyaltyFloor) * ramp;
+}
+// Months of trading before this pairing is pulling in ~85% of its regulars.
+function rampMonthsFor(biz, loc) {
+  let tau = biz.loyaltyRampMonths * (0.6 + loc.competitorPressure);
+  return Math.max(1, Math.round(tau * 1.9));
 }
 var CAST = {
   manager: {
@@ -2070,6 +2119,56 @@ function ventureMonthly(v, t) {
   let ramp = Math.min(1, monthsOpen / 3), base = (700 + v.managerSkill * 550) * t.macro.cpi, swing = (t.macro.confidence - 0.95) * 5e3, noise = (Math.random() - 0.45) * 1400;
   return Math.round((base + swing + noise) * ramp);
 }
+// What an inspector would actually write down in THIS shop, today.
+// State-driven findings come first, so a tired, understaffed place gets told
+// about the tired, understaffed things; the rest fill from the trade's usuals.
+var VEGA_TRADE = {
+  restaurant: [
+    "Cold line is reading four degrees warm. That gasket is perished.",
+    "None of the prepped containers in the back are date-labelled.",
+    "The handwash sink by the pass is being used as a dump sink.",
+    "Chemicals are shelved above the dry goods.",
+    "Your probe thermometer has not been calibrated this year."
+  ],
+  coffee: [
+    "Milk is sitting out on the bar between rushes instead of under the counter.",
+    "The ice well scoop is being left in the ice.",
+    "No date labels on the syrups once they are opened.",
+    "The handwash sink is blocked by a stack of cases.",
+    "Nobody on shift could tell me where the sanitiser test strips are."
+  ],
+  bakery: [
+    "Allergen labelling on the counter trays is incomplete. Nuts are the one that bites.",
+    "Flour bins are not sealed overnight.",
+    "The proofer door seal is split.",
+    "Cooling racks are stored where the mop goes past them.",
+    "No date labels on the fillings in the walk-in."
+  ],
+  convenience: [
+    "Three items past their date still on the shelf, front row.",
+    "The chiller is reading warm and there is no temperature log at all.",
+    "Cleaning chemicals are racked above open food.",
+    "Your fire exit is blocked by stock.",
+    "Tobacco and age-restricted stock is not logged the way the law wants it."
+  ],
+  barber: [
+    "Clipper guards are going back on the hook without barbicide.",
+    "There is no sharps container at the back station.",
+    "The autoclave log has not been signed in three weeks.",
+    "Neck strips are being reused between chairs.",
+    "Towels are going from the dryer straight onto the counter."
+  ]
+};
+function vegaFindings(e) {
+  let out = [];
+  if (e.condition < 50) out.push("The floor tile inside the door is lifting. That is a trip hazard and a claim.");
+  if (e.condition < 35) out.push("Extraction has not been properly degreased this year. I can see it from here.");
+  if (e.morale < 45) out.push("Nobody on shift could tell me who is actually responsible for opening checks.");
+  if (e.staff <= 1 && e.business !== "barber") out.push("One person cannot cover the counter and the back safely. That is how people get hurt.");
+  let pool = (VEGA_TRADE[e.business] ?? VEGA_TRADE.convenience).slice();
+  while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  return out.slice(0, 3);
+}
 var FIRST = [
   "Dre",
   "Kwame",
@@ -2116,8 +2215,10 @@ function rollApplicants(e, count = 1) {
   return out;
 }
 function chairRent(s) {
-  let tier = 1 + (s.storeTier - 1) * 0.25, condition = 0.85 + s.condition / 100 * 0.3, rep = 0.85 + s.reputation / 100 * 0.35;
-  return Math.round(420 * tier * condition * rep * s.macro.cpi);
+  let tier = 1 + (s.storeTier - 1) * 0.25, condition = 0.85 + s.condition / 100 * 0.3, rep = 0.85 + s.reputation / 100 * 0.35,
+    // a chair is worth what the barber in it can charge, so it tracks the area
+    area = localTicketMult(businessOf("barber"), locationOf(s.location));
+  return Math.round(420 * area * tier * condition * rep * s.macro.cpi);
 }
 function churnChance(b, t) {
   let green = Math.max(0, 3 - b.monthsHeld) * 0.11, rootedness = Math.min(0.28, b.clientele * 6e-3), unreliable = (100 - b.reliability) / 100 * 0.14, shabby = t.condition < 45 ? 0.09 : 0, quiet = t.reputation < 40 ? 0.06 : 0;
@@ -2129,11 +2230,12 @@ function settleBarberMonth(e, walkInsPerMonth) {
   let perBarber = working > 0 ? servable / working : 0, barbers = e.barbers.map((b) => ({ ...b }));
   for (let b of barbers) Math.random() * 100 < b.reliability + 25 ? (result.rentCollected += rent, b.rentOwed = 0, b.reliability = Math.min(100, b.reliability + 2)) : (result.unpaid += rent, b.rentOwed += rent, b.reliability = Math.max(0, b.reliability - 8), log.push(`\u{1F4B8} ${b.name} came up short on chair rent this month.`));
   for (let f of barbers) {
-    let converted = perBarber * (0.05 + f.skill * 0.02) * (e.reputation / 100);
+    let converted = perBarber * (0.05 + f.skill * 0.02) * (e.reputation / 100) * loyaltyRamp(businessOf("barber"), locationOf(e.location), (e.month ?? 0) + 1);
     f.clientele = Math.round(f.clientele + converted), result.newRegulars += Math.round(converted), f.monthsHeld += 1;
   }
   if (e.ownerChair) {
-    let ticket = 23 * e.macro.cpi;
+    let barberBiz = businessOf("barber"),
+      ticket = barberBiz.baseTicket * localTicketMult(barberBiz, locationOf(e.location)) * e.macro.cpi;
     result.ownerCuts = Math.round(perBarber * ticket);
   }
   let staying = [];
@@ -2142,8 +2244,22 @@ function settleBarberMonth(e, walkInsPerMonth) {
   let empty = Math.max(0, e.chairs - staying.length);
   return empty > 0 && log.push(`\u{1FA91} ${empty} chair${empty === 1 ? "" : "s"} sitting empty \u2014 that's $${(empty * rent).toLocaleString()} you didn't earn.`), { barbers: staying, result, log };
 }
-var clamp2 = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), SAVE_VERSION = 9;
-function ki(business, location, o = "", A = { skin: 0, hair: 0, hairColor: 0 }) {
+var clamp2 = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), SAVE_VERSION = 10;
+var RUN_LENGTHS = [
+  { id: "quick", name: "Quick", months: 6, minutes: 12, blurb: "Half a year. Enough to find out whether the idea works." },
+  { id: "standard", name: "Standard", months: 12, minutes: 16, blurb: "A full year, and the lease renewal at the end of it." },
+  { id: "full", name: "Full", months: 24, minutes: 20, blurb: "Two years. The whole arc, every season twice." }
+];
+function runLengthOf(id) {
+  return RUN_LENGTHS.find((r) => r.id === id) ?? RUN_LENGTHS[2];
+}
+function runHours(r) {
+  let mins = r.months * r.minutes;
+  if (mins < 90) return `~${Math.round(mins / 5) * 5} min`;
+  let half = Math.round(mins / 30) / 2;
+  return `~${half % 1 ? half.toFixed(1) : half} hr`;
+}
+function ki(business, location, o = "", A = { skin: 0, hair: 0, hairColor: 0 }, lengthId = "full") {
   let biz = businessOf(business), loc = locationOf(location), startingStaff = Math.max(1, Math.round(biz.baseCapacityPerDay / biz.custPerStaffPerDay));
   return {
     roster: buildRoster(startingStaff),
@@ -2162,8 +2278,11 @@ function ki(business, location, o = "", A = { skin: 0, hair: 0, hairColor: 0 }) 
     business,
     location,
     month: 0,
-    maxMonths: DEFAULT_MONTHS,
+    maxMonths: runLengthOf(lengthId).months,
+    monthMs: runLengthOf(lengthId).minutes * 60 * 1e3,
+    runLength: lengthId,
     cash: STARTING_CASH,
+    stock: null,
     loan: 0,
     interestRate: STARTING_RATE,
     reputation: 50,
@@ -2284,6 +2403,31 @@ function endMonth(prev) {
     ventures: [...prev.ventures],
     log: [...prev.log]
   }, month = A.month + 1, eventLabels = [], headlines = [], plan = A.plan, unattended = plan.decisionsMade === 0;
+  // Not deciding is a decision. Anyone still waiting when Priya closes the books
+  // took the answer they got: silence. The chance they were holding goes with them,
+  // and often something is left behind that costs you later.
+  let stillWaiting = (A.currentCards ?? []).filter((c, i) => c && !A.completedCards.includes(i));
+  if (stillWaiting.length) {
+    for (let c of stillWaiting) {
+      let who = CAST[c.speaker === "narrator" ? "manager" : c.speaker]?.name ?? "Someone";
+      A.log.push(`\u23F3 ${who} never got an answer about "${c.title}". That one is gone.`);
+      let fx = c.ignored;
+      fx?.repDelta && (A.reputation = clamp2(A.reputation + fx.repDelta, 0, 100));
+      fx?.moraleDelta && (A.morale = clamp2(A.morale + fx.moraleDelta, 0, 100));
+      fx?.lingering && Math.random() < (fx.chance ?? 0.5) && (A.effects.push({ ...fx.lingering }), A.log.push(`\u26A0\uFE0F ${fx.lingering.label} \u2014 because nobody dealt with it.`));
+      !fx && Math.random() < 0.3 && A.effects.push({
+        id: "dropped-ball",
+        label: "A dropped ball",
+        monthsLeft: 2,
+        demandMult: 0.97,
+        cogsMult: 1,
+        good: false
+      });
+    }
+    A.reputation = clamp2(A.reputation - 1.5 * stillWaiting.length, 0, 100);
+    A.morale = clamp2(A.morale - 2 * stillWaiting.length, 0, 100);
+    stillWaiting.length > 1 && A.log.push(`\u{1F4C9} ${stillWaiting.length} people waited on you this month and got nothing. Word gets around.`);
+  }
   A.reputation = clamp2(A.reputation + plan.repDelta, 0, 100), A.morale = clamp2(A.morale + plan.moraleDelta, 0, 100), A.fatigue = clamp2(A.fatigue + plan.fatigueDelta, 0, 100), A.loyalty = Math.max(0, A.loyalty + plan.loyaltyDelta);
   let planDemandMult = plan.demandMult, planCogsMult = plan.cogsMult;
   if (unattended) {
@@ -2329,18 +2473,33 @@ function endMonth(prev) {
   A.competitors = comp.competitors, comp.headlines.forEach((h) => {
     headlines.push(h), A.log.push(h);
   });
+  // The shelf you walked into this month is the one last month's cash paid for.
+  // Target is a month's worth of what you actually sold, scaled by how many days
+  // of goods this trade has to carry. Short shelf, short month.
+  let prevRec = A.history[A.history.length - 1],
+    stockTarget = Math.max(0, Math.round((prevRec ? prevRec.cogs : 0) * biz.stockDays / 30));
+  A.stock == null && (A.stock = stockTarget);
+  let stockFill = stockTarget > 0 ? clamp2(A.stock / stockTarget, 0, 1) : 1,
+    stockMult = stockTarget > 0 ? 0.15 + 0.85 * Math.pow(stockFill, 0.8) : 1;
   let traffic = loc.footTrafficPerDay * Math.pow(1 + loc.growthPerMonth, month), calMonth = (month - 1 + 2) % 12 + 1, seasonality = 1 + biz.seasonalAmp * Math.cos((calMonth - biz.peakMonth) % 12 / 12 * Math.PI * 2), repMult = 0.6 + A.reputation / 100 * 0.8, priceMult = priceLevelOf(A.priceLevel).mult, mkt = MARKETING_TIERS.find((m) => m.id === A.marketingTier), eventMult = A.effects.reduce((m, e) => m * e.demandMult, 1), productMult = 1 + A.productLines * 0.04, conditionMult = A.condition >= 40 ? 1 : 1 - (40 - A.condition) * 4e-3, walkInPerDay = 0, segmentDemand = {};
   for (let seg of SEGMENTS) {
     let base = traffic * loc.segmentMix[seg.id] * biz.capture * biz.affinity[seg.id], priceResponse = Math.pow(priceMult, -seg.priceElasticity), marketingResponse = 1 + mkt.boost * seg.marketingResponse, fatiguePenalty = 1 - A.fatigue / 100 * 0.5 * seg.fatigueSensitivity, d = base * priceResponse * marketingResponse * Math.max(0.1, fatiguePenalty) * repMult * A.macro.confidence * eventMult * productMult * seasonality * planDemandMult * conditionMult;
     segmentDemand[seg.id] = d, walkInPerDay += d;
   }
   walkInPerDay *= comp.playerShare;
-  let loyalPerDay = A.loyalty * 3 / 30 * (1 - A.fatigue / 100 * 0.3) * A.macro.confidence, demandPerDay = walkInPerDay + loyalPerDay, capacity = biz.baseCapacityPerDay * TIER_CAPACITY_MULT[A.storeTier - 1], served = Math.min(demandPerDay, capacity), lostToCapacity = Math.max(0, demandPerDay - capacity), staffNeeded = Math.max(1, Math.ceil(served / biz.custPerStaffPerDay)), staffRatio = A.staff / staffNeeded;
+  let loyalPerDay = A.loyalty * 3 / 30 * (1 - A.fatigue / 100 * 0.3) * A.macro.confidence, demandPerDay = walkInPerDay + loyalPerDay, capacity = biz.baseCapacityPerDay * TIER_CAPACITY_MULT[A.storeTier - 1], served = Math.min(demandPerDay, capacity) * stockMult, lostToCapacity = Math.max(0, demandPerDay - capacity), staffNeeded = Math.max(1, Math.ceil(served / biz.custPerStaffPerDay)), staffRatio = A.staff / staffNeeded;
   staffRatio >= 1 ? (A.morale = clamp2(A.morale + 2, 0, 100), A.reputation = clamp2(A.reputation + 1, 0, 100)) : staffRatio >= 0.75 ? (A.morale = clamp2(A.morale - 6, 0, 100), A.reputation = clamp2(A.reputation - 1, 0, 100), A.log.push("\u26A0\uFE0F Slightly understaffed \u2014 the team is stretched.")) : (A.morale = clamp2(A.morale - 12, 0, 100), A.reputation = clamp2(A.reputation - 3, 0, 100), A.log.push("\u{1F6A8} Badly understaffed \u2014 long waits and a burned-out team."));
   let serviceMult = 0.75 + A.morale / 100 * 0.3, unhappiest = A.roster.filter((m) => m.role !== "manager").sort((a, b) => a.morale - b.morale)[0];
   if (unhappiest && unhappiest.morale < 32 && A.staff > 1 && Math.random() < 0.35) {
     A.staff -= 1, A.roster = A.roster.filter((m) => m.id !== unhappiest.id);
     let y = `\u{1F44B} ${unhappiest.name} quit after ${unhappiest.monthsEmployed} months. You saw it coming \u2014 and didn't move.`;
+    headlines.push(y), A.log.push(y);
+  }
+  if (stockFill < 0.95) {
+    A.reputation = clamp2(A.reputation - (1 - stockFill) * 6, 0, 100);
+    let y = stockFill < 0.5
+      ? `\u{1F4E6} Half-empty shelves all month \u2014 you couldn't afford to restock, so you couldn't sell.`
+      : `\u{1F4E6} You ran thin on stock and turned trade away. Restocking takes cash you didn't have.`;
     headlines.push(y), A.log.push(y);
   }
   let wear = 2 + served / capacity * 4, prevCondition = A.condition;
@@ -2353,9 +2512,10 @@ function endMonth(prev) {
     let segServed = segmentDemand[y.id] / totalSegDemand * walkInServed * 30;
     newRegulars += segServed * y.loyaltyRate * satisfaction;
   }
+  newRegulars *= loyaltyRamp(biz, loc, month);
   let badPress = A.effects.some((e) => !e.good && e.demandMult < 1), churnRate = 0.03 + A.fatigue / 100 * 0.06 + (badPress ? 0.05 : 0);
   A.loyalty = clamp2(A.loyalty + newRegulars - A.loyalty * churnRate, 0, loc.populationCap);
-  let ticket = biz.baseTicket * priceMult * (1 + A.productLines * 0.06) * cpi, supplierDiscount = A.supplierDealMonths > 0 ? 0.92 : 1, cogsMult = A.effects.reduce((m, e) => m * e.cogsMult, 1) * supplierDiscount * planCogsMult, managerCount = A.roster.filter((m) => m.role === "manager").length, isBarber = A.business === "barber", revenue, cogs, wages;
+  let ticket = biz.baseTicket * localTicketMult(biz, loc) * priceMult * (1 + A.productLines * 0.06) * cpi, supplierDiscount = A.supplierDealMonths > 0 ? 0.92 : 1, cogsMult = A.effects.reduce((m, e) => m * e.cogsMult, 1) * supplierDiscount * planCogsMult, managerCount = A.roster.filter((m) => m.role === "manager").length, isBarber = A.business === "barber", revenue, cogs, wages;
   if (isBarber) {
     let settle2 = settleBarberMonth(A, customers2);
     A.barbers = settle2.barbers, settle2.log.forEach((l) => {
@@ -2369,12 +2529,31 @@ function endMonth(prev) {
     let newRent = Math.round(loc.rent * biz.rentMult * cpi), pct = (newRent - A.rentCurrent) / A.rentCurrent * 100, Ce = `\u{1F3E0} Lease renewed: rent is now $${newRent.toLocaleString()}/mo (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%).`;
     headlines.push(Ce), A.log.push(Ce), A.rentCurrent = newRent, A.leaseMonthsLeft = LEASE_TERM;
   }
-  let rent = A.rentCurrent, preTaxProfit = revenue - cogs - rent - wages - overhead - marketingCost - interestPaid;
+  let rent = A.rentCurrent, waste = Math.round(A.stock * biz.spoilRate),
+    preTaxProfit = revenue - cogs - waste - rent - wages - overhead - marketingCost - interestPaid;
   A.quarterProfit += preTaxProfit;
   let taxes = 0;
   month % 3 === 0 && (A.quarterProfit > 0 && (taxes = A.quarterProfit * TAX_RATE, A.log.push(`\u{1F9FE} Quarterly taxes: $${Math.round(taxes).toLocaleString()}.`)), A.quarterProfit = 0);
   let profit = preTaxProfit - taxes;
-  A.cash += profit, A.supplierDealMonths > 0 && (A.supplierDealMonths -= 1);
+  // Goods are paid for when you buy them, not when you sell them, so the month's
+  // cash is profit with the stock movement added back and the restock bill taken out.
+  // Selling more means buying more: growth eats cash before it pays any.
+  let firstMonth = !prevRec,
+    nextTarget = Math.max(0, Math.round(cogs * biz.stockDays / 30)),
+    cashIfNoStock = A.cash + profit + cogs + waste,
+    // Nobody rebuilds a thin shelf in one go, and nobody spends the rent money
+    // on stock. You top up what you sold, close part of the gap, and keep a
+    // float back for the bills.
+    reserve = firstMonth ? 0 : (rent + wages) * 0.5,
+    wantStock = firstMonth ? cogs : cogs + waste + Math.max(0, nextTarget - A.stock) * 0.4,
+    keepTrading = Math.min(wantStock, cogs * 0.5),
+    stockBought = Math.max(0, Math.min(wantStock, Math.max(cashIfNoStock - reserve, keepTrading)));
+  // Your opening shelf came with the fit-out, so month one starts full.
+  A.stock = firstMonth ? nextTarget : Math.max(0, Math.round(A.stock + stockBought - cogs - waste));
+  A.cash = cashIfNoStock - stockBought;
+  !firstMonth && stockBought < wantStock - 1 && A.log.push(`\u{1F4B8} You could only put $${Math.round(stockBought).toLocaleString()} of the $${Math.round(wantStock).toLocaleString()} restock on the shelf. Next month starts short.`);
+  waste > 0 && waste >= cogs * 0.04 && A.log.push(`\u{1F5D1}\uFE0F $${waste.toLocaleString()} of stock went in the bin unsold.`);
+  A.supplierDealMonths > 0 && (A.supplierDealMonths -= 1);
   let ventureProfit = 0;
   for (let v of A.ventures) {
     let net = ventureMonthly(v, { ...A, month });
@@ -2401,6 +2580,9 @@ function endMonth(prev) {
     lostToCapacity: Math.round(lostToCapacity * 30),
     revenue: Math.round(revenue),
     cogs: Math.round(cogs),
+    waste,
+    stock: A.stock,
+    stockBought: Math.round(stockBought),
     rent,
     wages,
     overhead,
@@ -2430,13 +2612,23 @@ function endMonth(prev) {
     decisionsMade: 0
   }, A.currentCards = [], A.completedCards = [], A.monthIntro = "", A.monthStory = [], A.activeMs = 0, A.lastPlayedAt = Date.now(), A.activitiesDone = [], { state: A, record, eventHeadline, eventGood, headlines };
 }
+// The bar moves with how long you had to clear it. Both the grade and the
+// ladder the UI draws read this, so they cannot disagree.
+function gradeScale(e) {
+  return 0.45 + 0.55 * ((e?.maxMonths || DEFAULT_MONTHS) / DEFAULT_MONTHS);
+}
+function gradeLadder(e) {
+  let scale = gradeScale(e);
+  return GRADE_BANDS.map(([g, at]) => [g, Math.round(at * scale / 500) * 500]);
+}
 function scoreGame(e) {
   if (e.bankrupt) return {
     valuation: 0,
     grade: "D",
     summary: "The business went under. Every founder has a first failure \u2014 run it back."
   };
-  let last3 = e.history.slice(-3), avgProfit = last3.reduce((a, r) => a + r.profit, 0) / Math.max(1, last3.length), repMultiple = 0.5 + e.reputation / 100, nominal = e.cash - e.loan + avgProfit * 12 * repMultiple + e.storeTier * 5e3 + e.loyalty * 40, valuation = Math.round(nominal / e.macro.cpi), grade = valuation >= 7e5 ? "S" : valuation >= 4e5 ? "A" : valuation >= 16e4 ? "B" : valuation >= 6e4 ? "C" : "D";
+  let last3 = e.history.slice(-3), avgProfit = last3.reduce((a, r) => a + r.profit, 0) / Math.max(1, last3.length), repMultiple = 0.5 + e.reputation / 100, nominal = e.cash - e.loan + avgProfit * 12 * repMultiple + e.storeTier * 5e3 + e.loyalty * 40, valuation = Math.round(nominal / e.macro.cpi), grade = "D";
+  for (let [g, at] of gradeLadder(e)) valuation >= at && (grade = g);
   return {
     valuation,
     grade,
@@ -3423,40 +3615,47 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     category: "ops",
     weight: (e) => e.inspectionDue ? 0 : 0.6,
     build: (e) => {
-  let t = we(600, e.macro.cpi);
+  let t = we(600, e.macro.cpi), found = vegaFindings(e),
+    list = found.map((f, i) => `${i + 1}. ${f}`).join("\n");
   return {
       id: "vega-walkthrough",
       venue: "inside",
+      ignored: {
+        chance: 0.7,
+        repDelta: -2,
+        lingering: { id: "unseen-issue", label: found[0], monthsLeft: 3, demandMult: 0.98, cogsMult: 1.05, good: false }
+      },
       title: "Inspector Vega, off duty. Mostly.",
       speaker: "inspector",
       mood: "neutral",
       lines: [
         "Off the record \u2014 I'm not inspecting today. I had lunch nearby and my feet walked me here out of habit.",
-        "But habits notice things. Want me to point out what I'd flag if I WERE working? Free advice, one-time offer."
+        "But habits notice things. Want me to point out what I'd flag if I WERE working? Free advice, one-time offer.",
+        `Three things, then. Here's what I'd write down:\n\n${list}`
       ],
       options: [
         {
-          label: `Yes \u2014 and fix what she finds ($${t.toLocaleString()})`,
+          label: `Fix all three now ($${t.toLocaleString()})`,
           hint: "Cheaper than a citation later",
           tone: "steady",
           cost: t,
           effects: { repDelta: 2, moraleDelta: 2 },
-          result: "Three small things, all fixable, all fixed by Friday. *nods* When I DO come back, this will be a boring visit. I love boring visits.",
+          result: `All three fixed by Friday. *nods* When I DO come back, this will be a boring visit. I love boring visits.`,
           resultMood: "happy"
         },
         {
-          label: "We run a tight ship already",
-          hint: "Confident \u2014 hopefully correctly",
+          label: "Noted \u2014 we'll handle it ourselves",
+          hint: "You know what they are now. Fixing them is on you.",
           tone: "thrifty",
           effects: Math.random() < 0.35 ? { lingering: {
             id: "unseen-issue",
-            label: "Something's off in back",
+            label: found[0],
             monthsLeft: 2,
             demandMult: 1,
             cogsMult: 1.04,
             good: false
           } } : {},
-          result: "*shrugs* Your call. Ships always look tight from the deck. It's the hull you want to worry about.",
+          result: "*shrugs* Your call. You know where they are now. Ships always look tight from the deck. It's the hull you want to worry about.",
           resultMood: "neutral"
         }
       ]
@@ -4021,6 +4220,7 @@ function fmtMoney(v) {
   return `$${Math.round(Math.abs(v)).toLocaleString()}`;
 }
 var ca = 1200 * 1e3, Ni = 1440 * 60 * 1e3, Ji = 3;
+var monthMs = () => (typeof state != "undefined" && state?.monthMs) || ca;
 function Ki(e, t = Date.now()) {
   if (e.gameOver) return { state: e, monthsPassed: 0 };
   let o = t - (e.lastPlayedAt || t), A = Math.min(Ji, Math.floor(o / Ni), e.maxMonths - e.month);
@@ -6290,6 +6490,7 @@ function plTable(r) {
   return `<table class="pl">
     ${row("Revenue", r.revenue)}
     ${row("Cost of goods", -r.cogs)}
+    ${r.waste ? row("Stock thrown away", -r.waste) : ""}
     ${row("Rent", -r.rent)}
     ${row("Wages", -r.wages)}
     ${row("Overhead", -r.overhead)}
@@ -6300,6 +6501,19 @@ function plTable(r) {
     ${row("Profit", r.profit, "total")}
   </table>`;
 }
+function cashBridge(r) {
+  if (r.stockBought == null) return '<p class="note">No stock movement recorded for this month.</p>';
+  let row = (k, v, cls = "") => `<tr class="${cls}"><td>${k}</td><td class="${v < 0 ? "neg" : ""}">${money(v)}</td></tr>`,
+    sold = r.cogs + (r.waste ?? 0),
+    moved = r.profit + sold - r.stockBought;
+  return `<table class="pl">
+    ${row("Profit on paper", r.profit)}
+    ${row("Goods you sold", sold)}
+    ${row("Stock you bought", -r.stockBought)}
+    ${row("Cash actually moved", moved, "total")}
+  </table>
+  <p class="note" style="margin-top:8px">You pay for goods when you buy them, not when you sell them. Selling more means buying more first.</p>`;
+}
 var bar = (label, v, color = "var(--cash)") => `<div class="bar"><span>${label}</span><span class="meter"><i style="width:${Math.max(0, Math.min(100, v))}%;background:${color}"></i></span><span class="num">${Math.round(v)}</span></div>`;
 function booksHtml(e) {
   let biz = BUSINESSES.find((b) => b.id === e.business), loc = LOCATIONS.find((l) => l.id === e.location), last = e.history[e.history.length - 1], phase = phaseDisplay(e.macro.phase), cap = Math.round(biz.baseCapacityPerDay * TIER_CAPACITY_MULT[e.storeTier - 1] * 30);
@@ -6308,11 +6522,13 @@ function booksHtml(e) {
       <div class="fig"><span class="lbl">Cash</span><b class="${e.cash < 0 ? "neg" : ""}">${money(e.cash)}</b></div>
       <div class="fig"><span class="lbl">Loan</span><b>${money(e.loan)}</b></div>
       <div class="fig"><span class="lbl">Rate</span><b>${e.interestRate.toFixed(1)}%</b></div>
+      <div class="fig"><span class="lbl">Stock on the shelf</span><b>${money(e.stock ?? 0)}</b></div>
       <div class="fig"><span class="lbl">Last month</span><b class="${last ? last.profit >= 0 ? "pos" : "neg" : ""}">${last ? signed(last.profit) : "\u2014"}</b></div>
     </div>
     <div><h3 class="sec-h">Cash by month</h3>${lineChart(e.history.map((r) => r.cash), { label: "Cash" })}</div>
     <div class="grid2">
       <div><h3 class="sec-h">${last ? `${monthName(last.month)} P&amp;L` : "P&amp;L"}</h3>${last ? plTable(last) : '<p class="note">Your first month is still open. Close it with Priya in the office to see the numbers.</p>'}</div>
+      <div><h3 class="sec-h">Profit vs cash</h3>${last ? cashBridge(last) : '<p class="note">Close your first month to see how profit and cash come apart.</p>'}</div>
       <div><h3 class="sec-h">Health</h3>
         ${bar("Reputation", e.reputation)}
         ${bar("Staff morale", e.morale, e.morale < 45 ? "var(--loss)" : "var(--cash)")}
@@ -6413,30 +6629,105 @@ var HAIR_NAMES = {
   bald: "Shaved",
   ponytail: "Ponytail"
 };
+// What rent eats out of a full month, if you ran at the capacity you can
+// actually staff rather than at every body that walks past the window.
+function rentLoad(biz, loc) {
+  let perDay = Math.min(loc.footTrafficPerDay * biz.capture, biz.baseCapacityPerDay),
+    ceiling = perDay * 30 * biz.baseTicket * localTicketMult(biz, loc);
+  return ceiling > 0 ? Math.round(loc.rent * biz.rentMult) / ceiling : 1;
+}
+// The honest pitch for one business in one neighbourhood, shown before you commit.
+function shelfLoad(biz) {
+  return biz.cogsRate * biz.stockDays / 30;
+}
+function fitHtml(bizId, locId) {
+  let biz = businessOf(bizId), loc = locationOf(locId);
+  if (!biz || !loc) return "";
+  let ticket = biz.baseTicket * localTicketMult(biz, loc),
+    rent = Math.round(loc.rent * biz.rentMult),
+    months = rampMonthsFor(biz, loc),
+    load = rentLoad(biz, loc),
+    loadPct = Math.round(load * 100),
+    shelf = shelfLoad(biz),
+    shelfCash = Math.round(Math.min(loc.footTrafficPerDay * biz.capture, biz.baseCapacityPerDay) * 30 * biz.baseTicket * localTicketMult(biz, loc) * shelf),
+    shelfLine = shelf < 0.05 ? "You barely carry stock, so your cash stays your own." : shelf < 0.2 ? "A normal slice of your cash sits in stock." : "Most of a month's takings sit on the shelf as goods. Selling more means buying more first.",
+    vsBase = ticket / biz.baseTicket - 1,
+    vsPct = Math.round(Math.abs(vsBase) * 100),
+    ticketNote = vsPct < 4 ? "going rate" : vsBase > 0 ? `${vsPct}% over` : `${vsPct}% under`,
+    pace = months <= 5 ? "Fast" : months <= 11 ? "Steady" : "Slow",
+    rentLine = loadPct < 15 ? "Rent is light against what you can take." : loadPct <= 20 ? "Rent is real, but the numbers work if the crowd shows up." : "Rent will bury you if the crowd does not show up.";
+  return `<div class="fit">
+    <span class="lbl">The bet you are making</span>
+    <dl class="fit-rows">
+      <div><dt>Ticket here</dt><dd>$${ticket.toFixed(2)} \xB7 ${ticketNote}</dd></div>
+      <div><dt>Rent</dt><dd>${money(rent)}/mo</dd></div>
+      <div><dt>Rent eats</dt><dd>${loadPct}% of a month</dd></div>
+      <div><dt>Regulars</dt><dd>${pace}, ~${months} mo</dd></div>
+      <div><dt>Cash in stock</dt><dd>${money(shelfCash)}</dd></div>
+    </dl>
+    <p class="note">${rentLine} ${shelfLine}</p>
+  </div>`;
+}
+// One decision at a time. The old screen stacked five of them in a single
+// scroll, which put the start button three screens below the fold on a phone.
+var SETUP_STEPS = [
+  { id: "biz", title: "What are you opening?", lead: "Each trade earns, spends and ties up cash differently." },
+  { id: "loc", title: "Where are you opening it?", lead: "The same shop is a different business on a different street." },
+  { id: "len", title: "How long have you got?", lead: "You can stop any time. The run is saved where you left it." },
+  { id: "you", title: "Who is behind the counter?", lead: "This is you, and the name over the door." }
+];
+var setupStep = 0;
+function setupCrumbs(sel2) {
+  let done = [];
+  setupStep > 0 && done.push(businessOf(sel2.business).name);
+  setupStep > 1 && done.push(locationOf(sel2.location).name);
+  setupStep > 2 && done.push(runLengthOf(sel2.length).name);
+  return done.length ? `<div class="wiz-crumbs">${done.map((d) => `<span class="crumb">${esc(d)}</span>`).join("")}</div>` : "";
+}
 function setupHtml(sel2, hasSave, portraits2, presets, pal) {
-  let same = (a, b) => a.skin === b.skin && a.hair === b.hair && a.hairColor === b.hairColor && a.clothes === b.clothes, sw = (attr, colors, cur, label) => `<div class="swatches" role="group" aria-label="${label}">${colors.map((c2) => `<button type="button" class="sw" data-${attr}="${c2}" style="--c:${c2}" aria-pressed="${c2 === cur}" aria-label="${label} ${c2}"></button>`).join("")}</div>`;
-  return `<div class="inner">
-    <div class="brand"><h1>Biz<em>Sim</em><br>3D</h1><p>Open a shop on a real block. Walk the neighbourhood, talk to the people who need you, and survive 24 months.</p></div>
-    ${hasSave ? '<div class="go-row"><button class="primary" type="button" id="continueRun">Continue your run</button><span class="note">or start a new one below</span></div>' : ""}
-    <div class="step"><span class="lbl">1 \xB7 What are you opening?</span><div class="opts-grid">
-      ${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${b.baseTicket.toFixed(2)} ticket</span></button>`).join("")}
-    </div></div>
-    <div class="step"><span class="lbl">2 \xB7 Where?</span><div class="opts-grid">
-      ${LOCATIONS.map((l) => `<button class="tile" type="button" data-loc="${l.id}" aria-pressed="${sel2.location === l.id}"><b>${l.name}</b><small>${esc(l.blurb)}</small><span class="num">${money(l.rent)}/mo \xB7 ${l.footTrafficPerDay}/day</span></button>`).join("")}
-    </div></div>
-    <div class="step"><span class="lbl">3 \xB7 How do you look?</span>
-      <div class="faces">${presets.map((p, i) => `<button type="button" class="face" data-preset="${i}" aria-pressed="${same(p, sel2.look)}" aria-label="Look ${i + 1}">${portraits2[i] ? `<img src="${portraits2[i]}" alt="">` : ""}</button>`).join("")}</div>
+  let same = (a, b) => a.skin === b.skin && a.hair === b.hair && a.hairColor === b.hairColor && a.clothes === b.clothes,
+    sw = (attr, colors, cur, label) => `<div class="swatches" role="group" aria-label="${label}">${colors.map((c2) => `<button type="button" class="sw" data-${attr}="${c2}" style="--c:${c2}" aria-pressed="${c2 === cur}" aria-label="${label} ${c2}"></button>`).join("")}</div>`,
+    step = SETUP_STEPS[setupStep],
+    last = setupStep === SETUP_STEPS.length - 1,
+    body = "";
+  if (step.id === "biz")
+    body = `<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
+  else if (step.id === "loc")
+    body = `<div class="opts-grid">${LOCATIONS.map((l) => `<button class="tile" type="button" data-loc="${l.id}" aria-pressed="${sel2.location === l.id}"><b>${l.name}</b><small>${esc(l.blurb)}</small><span class="num">${money(l.rent)}/mo rent</span></button>`).join("")}</div>
+      ${fitHtml(sel2.business, sel2.location)}`;
+  else if (step.id === "len")
+    body = `<div class="opts-grid">${RUN_LENGTHS.map((r) => `<button class="tile" type="button" data-len="${r.id}" aria-pressed="${sel2.length === r.id}"><b>${r.name}</b><small>${esc(r.blurb)}</small><span class="num">${r.months} months · ${runHours(r)}</span></button>`).join("")}</div>`;
+  else
+    body = `<div class="faces">${presets.map((p, i) => `<button type="button" class="face" data-preset="${i}" aria-pressed="${same(p, sel2.look)}" aria-label="Look ${i + 1}">${portraits2[i] ? `<img src="${portraits2[i]}" alt="">` : ""}</button>`).join("")}</div>
       <div class="tune">
         <span class="lbl">Skin</span>${sw("skin", pal.skins, sel2.look.skin, "Skin tone")}
         <span class="lbl">Hair</span><div class="pillrow">${pal.styles.map((h) => `<button type="button" class="chip" data-hair="${h}" aria-pressed="${sel2.look.hair === h}">${HAIR_NAMES[h] ?? h}</button>`).join("")}</div>
         <span class="lbl">Hair color</span>${sw("haircolor", pal.hairs, sel2.look.hairColor, "Hair color")}
         <span class="lbl">Outfit</span>${sw("outfit", pal.outfits, sel2.look.clothes, "Outfit")}
       </div>
+      <label class="field"><span class="lbl">Your name</span><input id="ownerName" maxlength="16" value="${esc(sel2.name)}" autocomplete="off" placeholder="Type your name" aria-describedby="nameHint"></label>
+      <span class="note" id="nameHint">It goes on the sign over your door.</span>`;
+  return `<div class="inner wiz">
+    <header class="wiz-top">
+      <h1>Biz<em>Sim</em> 3D</h1>
+      ${hasSave && setupStep === 0 ? '<button class="ghost" type="button" id="continueRun">Continue your run</button>' : ""}
+    </header>
+    <div class="wiz-bar" role="progressbar" aria-valuenow="${setupStep + 1}" aria-valuemin="1" aria-valuemax="${SETUP_STEPS.length}" aria-label="Step ${setupStep + 1} of ${SETUP_STEPS.length}">
+      ${SETUP_STEPS.map((_, i) => `<i class="${i < setupStep ? "done" : i === setupStep ? "now" : ""}"></i>`).join("")}
     </div>
-    <div class="step"><label class="field"><span class="lbl">4 \xB7 Your name</span><input id="ownerName" maxlength="16" value="${esc(sel2.name)}" autocomplete="off" placeholder="Type your name" aria-describedby="nameHint"></label>
-      <span class="note" id="nameHint">Pick a name. It goes on the sign over your door.</span></div>
-    <div class="go-row"><button class="primary" type="button" id="startRun">Open the doors</button></div>
-    <p class="controls-note"><kbd>WASD</kbd> to walk \xB7 <kbd>Shift</kbd> to run \xB7 drag the mouse to look around \xB7 click to walk \xB7 <kbd>E</kbd> to talk \xB7 <kbd>M</kbd> map \xB7 <kbd>V</kbd> first person. You start with $20,000 and 24 months.</p>
+    <div class="wiz-body">
+      <div class="wiz-head">
+        <span class="lbl">Step ${setupStep + 1} of ${SETUP_STEPS.length}</span>
+        <h2>${step.title}</h2>
+        <p>${step.lead}</p>
+      </div>
+      ${setupCrumbs(sel2)}
+      ${body}
+    </div>
+    <footer class="wiz-foot">
+      <button class="secondary" type="button" id="wizBack"${setupStep === 0 ? " disabled" : ""}>Back</button>
+      ${last ? '<button class="primary" type="button" id="startRun">Open the doors</button>' : '<button class="primary" type="button" id="wizNext">Next</button>'}
+    </footer>
   </div>`;
 }
 var mapOpen = false;
@@ -6628,6 +6919,14 @@ function resize() {
   renderer.setSize(w, h, false), camera.aspect = w / Math.max(1, h), camera.fov = view === "first" ? 72 : camera.aspect < 0.8 ? 54 : 42, camera.near = view === "first" ? 0.05 : 0.1, camera.updateProjectionMatrix(), Ee?.setSize(w, h);
 }
 window.addEventListener("resize", resize);
+// The one event a playtest really needs: where they put it down.
+window.addEventListener("pagehide", () => {
+  state && !state.gameOver && track("leave", {
+    month: state.month, months: state.maxMonths, length: state.runLength,
+    business: state.business, location: state.location,
+    cash: Math.round(state.cash), playMs: playedMs(state)
+  });
+});
 var world = null, state = null, mode = "setup", player = null, people = [], tod = 0, busy = null, pending = null, closing = false, repathT = 0, traveling = false, cast = /* @__PURE__ */ new Map(), staff = [], customers = [], peds = [], cars = [], spawnT = 0, pedT = 0, signalT = 0, store = {
   get(key) {
   try {
@@ -6638,8 +6937,9 @@ var world = null, state = null, mode = "setup", player = null, people = [], tod 
 },
   set(key, v) {
   try {
-    localStorage.setItem(key, v);
+    return localStorage.setItem(key, v), true;
   } catch {
+    return false;
   }
 },
   del(key) {
@@ -6649,8 +6949,55 @@ var world = null, state = null, mode = "setup", player = null, people = [], tod 
   }
 }
 };
+var saveBroken = false;
+var TELEMETRY_URL = (() => {
+  try { return String(window.BIZSIM_TELEMETRY_URL ?? "").replace(/\/$/, ""); } catch { return ""; }
+})(), PLAYER_KEY = "bizsim3d.anon", runId = null;
+function anonPlayer() {
+  let id = store.get(PLAYER_KEY);
+  if (!id) {
+    id = (crypto.randomUUID?.() ?? String(Math.random()).slice(2)).slice(0, 18);
+    store.set(PLAYER_KEY, id);
+  }
+  return id;
+}
+function playedMs(e) {
+  return Math.round((e?.month ?? 0) * (e?.monthMs || ca) + (e?.activeMs || 0));
+}
+function track(event, data) {
+  if (!TELEMETRY_URL) return;
+  try {
+    let url = `${TELEMETRY_URL}/telemetry`,
+      body = JSON.stringify({ v: 1, event, run: runId, player: anonPlayer(), at: Date.now(), ...data });
+    // keepalive lets this outlive the page, which is what the leave event needs.
+    // sendBeacon would send in credentials mode "include", and a browser then
+    // refuses a wildcard allow-origin, so this stays on fetch.
+    void fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body, keepalive: true, credentials: "omit", mode: "cors"
+    }).catch(() => {});
+  } catch {
+  }
+}
 function save() {
-  !state || state.gameOver || (state.lastPlayedAt = Date.now(), store.set(SAVE_KEY, JSON.stringify(state)));
+  if (!state || state.gameOver) return;
+  state.lastPlayedAt = Date.now();
+  if (store.set(SAVE_KEY, JSON.stringify(state))) {
+    saveBroken && (saveBroken = false, toast("Saving again. Your run is safe.", "good"));
+    return;
+  }
+  // Almost always a full quota. The month log is the fattest thing in the save
+  // and the least load-bearing, so drop the old end of it and try once more.
+  if (state.log.length > 80) {
+    let trimmed = { ...state, log: state.log.slice(-80) };
+    if (store.set(SAVE_KEY, JSON.stringify(trimmed))) return void (state.log = trimmed.log);
+  }
+  saveBroken || (saveBroken = true, slate(
+    "Your progress is not being saved",
+    "The browser refused to store this run \u2014 usually private browsing, or no room left. Anything from here is lost if you close this tab.",
+    14e3
+  ));
 }
 function loadSave() {
   let raw = store.get(SAVE_KEY);
@@ -6963,12 +7310,12 @@ function releaseNpc(npc) {
 var Pr = performance.now(), pinch0 = 0, Ha = -1;
 function Dr() {
   if (!state) return;
-  let e = Math.max(0, Math.ceil((ca - (state.activeMs || 0)) / 6e4));
+  let e = Math.max(0, Math.ceil((monthMs() - (state.activeMs || 0)) / 6e4));
   e !== Ha && (Ha = e, $2("clockLeft").textContent = e <= 1 ? "under a minute left" : `${e} min left`);
 }
 function Wl() {
   let e = performance.now(), t = Math.min(e - Pr, 1e3);
-  Pr = e, !(!state || mode !== "play" || closing || traveling || document.hidden) && (state.activeMs = (state.activeMs || 0) + t, pinch0 += t, pinch0 > 15e3 && (pinch0 = 0, save()), Dr(), state.activeMs >= ca && !dialogOpen && !panelOpen && !mapOpen && !busy && (toast(`Twenty minutes on the clock. Priya is closing the books on ${monthName(state.month + 1)}.`), closeMonth()));
+  Pr = e, !(!state || mode !== "play" || closing || traveling || document.hidden) && (state.activeMs = (state.activeMs || 0) + t, pinch0 += t, pinch0 > 15e3 && (pinch0 = 0, save()), Dr(), state.activeMs >= monthMs() && !dialogOpen && !panelOpen && !mapOpen && !busy && (toast(`That is the month gone. Priya is closing the books on ${monthName(state.month + 1)}.`), closeMonth()));
 }
 function applyWorldState() {
   if (!state || !world) return;
@@ -7042,7 +7389,7 @@ function playCard(npc) {
     return;
   }
   let spec = cardDialogSpec(card, state), thinking = false, thinkIdx = spec.options.length;
-  spec.options = [...spec.options, { label: "Give me a second to think", hint: "Ask your mentor, then come back" }];
+  spec.options = [...spec.options, { label: "Give me a second to think", hint: "The month keeps running. Come back before Priya closes it." }];
   startTalk(npc.p), openDialog({
     ...spec,
     onLine: (on2) => on2 ? npc.p.talk() : npc.p.quiet(),
@@ -7071,7 +7418,7 @@ function thinkItOver(card) {
   const question = `I'm deciding: "${card.title}". Options: ${options}. Which is best for my business right now, and why?`.slice(0, 390);
   const m = window.__bizsimMentor;
   if (m && m.ready && m.askAbout) m.askAbout(question);
-  else toast("Take your time. The card stays open for when you come back.");
+  else toast("The card stays open \u2014 but the month doesn't wait.");
 }
 // ---------------- Priya's office: you sit in the chair across the desk, in first person ----------------
 // Priya sits at z = -9.45 facing the desk. The owner's chair is behind the desk at z = -11.55, so you face her.
@@ -7108,7 +7455,7 @@ function closeMonthDialog(npc) {
     role: "your accountant",
     color: CAST.accountant.look.clothes,
     title: "Close the month",
-    lines: left ? [`${left === 1 ? "Someone is" : `${left} people are`} still waiting on a decision from you. Close ${name} anyway? Whatever you skip just doesn't happen.`] : [`Receipts are in, the till's counted. Ready to close out ${name}?`],
+    lines: left ? [`${left === 1 ? "Someone is" : `${left} people are`} still waiting on a decision from you. Close ${name} anyway? They'll remember they asked, and whatever they were holding goes with them.`] : [`Receipts are in, the till's counted. Ready to close out ${name}?`],
     options: [
       { label: `Close ${name}`, hint: "Run the month and read the numbers" },
       { label: "Not yet", hint: "Keep working the shop" }
@@ -7122,7 +7469,9 @@ function closeMonthDialog(npc) {
   });
 }
 function closeMonth() {
-  if (!state || !world || closing) return;
+  // A finished run can still reach here: the keyboard shortcut and a queued
+  // dialog pick both fire after showEnd(), which would run month 25 of 24.
+  if (!state || !world || closing || state.gameOver) return;
   closing = true, exitPointerLock();
   let fade = $2("fade");
   $2("fadeText").textContent = "Closing the books\u2026", fade.classList.add("on"), setTimeout(() => {
@@ -7130,6 +7479,16 @@ function closeMonth() {
     ue(outcome.record.profit >= 0 ? "cash" : "bad");
     let story = monthRecap(outcome.record, outcome.state);
     state = outcome.state;
+    let r = outcome.record;
+    track("month", {
+      month: r.month, business: state.business, location: state.location,
+      revenue: r.revenue, profit: r.profit, cash: r.cash, stock: r.stock,
+      stockBought: r.stockBought, waste: r.waste, customers: r.customers,
+      reputation: r.reputation, morale: r.morale, condition: Math.round(state.condition),
+      loan: Math.round(state.loan), share: Math.round((r.marketShare ?? 0) * 100),
+      decisions: outcome.state.plan?.decisionsMade ?? 0,
+      bankrupt: !!state.bankrupt, playMs: playedMs(state)
+    });
     for (let npc of cast.values()) npc.cards.length && (npc.cards = [], releaseNpc(npc));
     refreshTasks(), state.gameOver ? store.del(SAVE_KEY) : save(), fade.classList.remove("on"), tod = 1, world.setTime(1), Oe(state);
     let next = state.gameOver ? "the results" : `${monthName(state.month + 1)}`;
@@ -7148,6 +7507,12 @@ function showEnd() {
   if (!state) return;
   mode = "end", exitPointerLock();
   let score = scoreGame(state), el = $2("end");
+  track("end", {
+    month: state.month, months: state.maxMonths, length: state.runLength,
+    business: state.business, location: state.location,
+    grade: score.grade, valuation: score.valuation,
+    bankrupt: !!state.bankrupt, cash: Math.round(state.cash), playMs: playedMs(state)
+  });
   el.innerHTML = endHtml(state, score), el.hidden = false;
   for (let id of ["hud", "tasks", "minimap", "crosshair"]) $2(id).hidden = true;
   $2("endAgain").addEventListener("click", () => {
@@ -7526,7 +7891,7 @@ function openMap2() {
   });
 }
 function Yo(v) {
-  view = v, world && (world.firstPerson = v === "first"), player && player.setVisible(v === "third"), v === "first" && player && (fpYaw = player.heading, fpPitch = 0), v === "third" && (cA() || K.mode === "free" || exitPointerLock(), cam.yaw = fpYaw + Math.PI), $2("crosshair").hidden = v !== "first" || mode !== "play", $2("btnView").innerHTML = (v === "first" ? "3rd person" : "1st person") + (touchy ? "" : '<kbd class="key">V</kbd>'), $2("btnView").setAttribute("aria-pressed", String(v === "first")), updateLockHint(), world && world.setTime(tod), resize();
+  view = v, world && (world.firstPerson = v === "first"), player && player.setVisible(v === "third"), v === "first" && player && (fpYaw = player.heading, fpPitch = 0), v === "third" && (cA() || K.mode === "free" || exitPointerLock(), cam.yaw = fpYaw + Math.PI), $2("crosshair").hidden = v !== "first" || mode !== "play", $2("btnView").innerHTML = `<span class="long">${v === "first" ? "3rd person" : "1st person"}</span><span class="short">${v === "first" ? "3rd" : "1st"}</span>` + (touchy ? "" : '<kbd class="key">V</kbd>'), $2("btnView").setAttribute("aria-pressed", String(v === "first")), updateLockHint(), world && world.setTime(tod), resize();
 }
 function exitPointerLock() {
   document.pointerLockElement && (K.game = true, document.exitPointerLock?.());
@@ -7563,6 +7928,9 @@ function cA() {
 }
 function sf() {
   return !touchy && (K.mode === "free" || K.mode === "lock" && lockBlocked);
+}
+function resetSetupStep() {
+  setupStep = 0;
 }
 function beginPlay() {
   if (!cA() || lockBlocked || document.pointerLockElement === canvas2) return;
@@ -7923,7 +8291,7 @@ function frame() {
   }
   for (let a of people) a !== player && a.update(dt, groundY);
   if (cf(dt), Wl(), state && mode === "play" ? updateCustomers(dt) : mode === "setup" && updatePeds(dt), updateCars(dt), state && mode === "play") {
-    let a = Math.min(1, (state.activeMs || 0) / ca), s = previewOwner ?? (closing ? 1 : 0.05 + Math.max(progress(), a) * 0.78);
+    let a = Math.min(1, (state.activeMs || 0) / monthMs()), s = previewOwner ?? (closing ? 1 : 0.05 + Math.max(progress(), a) * 0.78);
     tod += (s - tod) * Math.min(1, dt * 0.6), o.setTime(tod);
   }
   if (mode === "play" && player && view === "first") {
@@ -7974,13 +8342,13 @@ var minimapT = 0, previewOwner = null, PRESET_LOOKS = [
     pants: "#3a3a3e",
     sleeves: "short"
   }
-], sel = { business: "coffee", location: "average", look: { ...PRESET_LOOKS[0] }, name: "" };
+], sel = { business: "coffee", location: "average", length: "standard", look: { ...PRESET_LOOKS[0] }, name: "" };
 try {
   let raw = JSON.parse(store.get(PREF_KEY) ?? "{}");
   Object.assign(sel, raw);
 } catch {
 }
-BUSINESSES.some((e) => e.id === sel.business) || (sel.business = "coffee"), LOCATIONS.some((e) => e.id === sel.location) || (sel.location = "average");
+BUSINESSES.some((e) => e.id === sel.business) || (sel.business = "coffee"), LOCATIONS.some((e) => e.id === sel.location) || (sel.location = "average"), RUN_LENGTHS.some((e) => e.id === sel.length) || (sel.length = "standard");
 var VA = null, portraits = [];
 function renderPortraits() {
   if (portraits.length) return;
@@ -8029,6 +8397,8 @@ function renderSetup() {
     sel.business = b.dataset.biz, rerender(true);
   })), el.querySelectorAll("[data-loc]").forEach((b) => b.addEventListener("click", () => {
     sel.location = b.dataset.loc, rerender(true);
+  })), el.querySelectorAll("[data-len]").forEach((b) => b.addEventListener("click", () => {
+    sel.length = b.dataset.len, rerender(false);
   })), el.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
     sel.look = { ...PRESET_LOOKS[Number(b.dataset.preset)] }, relook();
   })), el.querySelectorAll("[data-skin]").forEach((b) => b.addEventListener("click", () => {
@@ -8044,20 +8414,34 @@ function renderSetup() {
       pants: PANTS[OUTFITS.indexOf(b.dataset.outfit) % PANTS.length]
     }, relook();
   }));
+  let step = (to) => {
+    setupStep = Math.max(0, Math.min(SETUP_STEPS.length - 1, to)), renderSetup();
+  };
+  $2("wizBack")?.addEventListener("click", () => step(setupStep - 1));
+  $2("wizNext")?.addEventListener("click", () => step(setupStep + 1));
   let nameIn = $2("ownerName"), startBtn = $2("startRun"), check = () => {
+    if (!nameIn || !startBtn) return;
     let ok = nameIn.value.trim().length > 0;
     startBtn.disabled = !ok, $2("nameHint").hidden = ok;
   };
-  check(), nameIn.addEventListener("input", check), nameIn.addEventListener("change", () => {
+  check(), nameIn?.addEventListener("input", check), nameIn?.addEventListener("change", () => {
     sel.name = nameIn.value.trim(), persist(), world?.setShopName(shopNameFor(sel.business, sel.name));
-  }), startBtn.addEventListener("click", () => {
+  }), startBtn?.addEventListener("click", () => {
     if (sel.name = nameIn.value.trim(), !sel.name) {
       nameIn.focus();
       return;
     }
     persist();
     let avatar = { skin: 0, hair: 0, hairColor: 0, look: { ...sel.look } };
-    beginPlay(), ja(ki(sel.business, sel.location, sel.name, avatar), true);
+    runId = (crypto.randomUUID?.() ?? String(Date.now()) + Math.random()).slice(0, 18);
+    let len = runLengthOf(sel.length);
+    track("start", {
+      business: sel.business, location: sel.location, length: sel.length,
+      months: len.months, minutes: len.minutes,
+      w: window.innerWidth, h: window.innerHeight,
+      touch: matchMedia("(pointer: coarse)").matches
+    });
+    beginPlay(), ja(ki(sel.business, sel.location, sel.name, avatar, sel.length), true);
   }), $2("continueRun")?.addEventListener("click", () => {
     let s = loadSave();
     s && (beginPlay(), ja(s, false));
@@ -8120,22 +8504,22 @@ window.claude?.hot?.snapshot?.(() => ({ state: mode === "play" ? state : null })
 });
 var hot = window.claude?.hot;
 hot?.ready ? hot.ready((d) => boot(d)) : boot(hot?.data ?? null);
-var ZA = [["D", 0], ["C", 6e4], ["B", 16e4], ["A", 4e5], ["S", 7e5]], $A = 4, _A = 3, Wr = { restaurant: 1, coffee: 1, bakery: 1 };
+var GRADE_BANDS = [["D", 0], ["C", 6e4], ["B", 16e4], ["A", 4e5], ["S", 7e5]], ZA = GRADE_BANDS, $A = 4, _A = 3, Wr = { restaurant: 1, coffee: 1, bakery: 1 };
 function Vr(e) {
   let t = Math.abs(e), o = e < 0 ? "-" : "", A = (a) => a.replace(/\.0$/, "");
   return t >= 1e6 ? `${o}$${A((t / 1e6).toFixed(t >= 1e7 ? 0 : 1))}M` : t >= 1e4 ? `${o}$${A((t / 1e3).toFixed(t >= 1e5 ? 0 : 1))}k` : money(e);
 }
-function Zr(e) {
-  for (let [t, o] of ZA) if (e < o) return { grade: t, at: o };
+function Zr(e, t) {
+  for (let [o, A] of gradeLadder(t)) if (e < A) return { grade: o, at: A };
   return null;
 }
-function mf(e) {
-  let t = 0;
-  for (let [, o] of ZA) e >= o && (t = o);
-  return t;
+function mf(e, t) {
+  let o = 0;
+  for (let [, A] of gradeLadder(t)) e >= A && (o = A);
+  return o;
 }
-function $r(e) {
-  return `<div class="g-ladder">${ZA.map(([t, o]) => `<div class="${t === e ? "you" : ""}"><b>${t}</b><small>${o ? Vr(o) + "+" : "start"}</small>${t === "S" ? "<em>franchise material</em>" : t === e ? "<em>you are here</em>" : ""}</div>`).join("")}</div>`;
+function $r(e, t) {
+  return `<div class="g-ladder">${gradeLadder(t).map(([t2, o]) => `<div class="${t2 === e ? "you" : ""}"><b>${t2}</b><small>${o ? Vr(o) + "+" : "start"}</small>${t2 === "S" ? "<em>franchise material</em>" : t2 === e ? "<em>you are here</em>" : ""}</div>`).join("")}</div>`;
 }
 function Pf(e) {
   let t = $2("bizValue"), o = $2("bizGrade");
@@ -8145,13 +8529,13 @@ function Pf(e) {
 }
 var Jt = { open: false };
 function Df() {
-  let e = state, t = businessOf(e.business), o = scoreGame(e), A = Zr(o.valuation), a = mf(o.valuation), s = A ? Math.max(3, Math.min(100, (o.valuation - a) / (A.at - a) * 100)) : 100, r = Math.round(t.renovationCost * e.macro.cpi), n = Math.round(t.productLineCost * e.macro.cpi), i = !!Wr[e.business], l = e.storeTier >= MAX_STORE_TIER ? null : e.storeTier + 1, u = e.renovationMonthsLeft > 0 ? `Under construction: ${e.renovationMonthsLeft} month${e.renovationMonthsLeft > 1 ? "s" : ""} to go` : l ? e.cash < r ? `Need ${money(r)} cash` : e.ap < $A ? `Need ${$A} AP (work the shop to earn AP)` : "" : "Fully renovated", f = e.productLines >= MAX_PRODUCT_LINES ? "Menu is full" : e.cash < n ? `Need ${money(n)} cash` : e.ap < _A ? `Need ${_A} AP (work the shop to earn AP)` : "", g = (MARKETING_TIERS.find((h) => h.id === e.marketingTier) || {}).name || "None", c = l === 2 ? i ? "an outdoor patio with tables your customers will use" : "outdoor benches and planters" : l === 3 ? "more outdoor seating, planters and string lights" : "", v = Math.round(TIER_CAPACITY_MULT[e.storeTier - 1] * 100), m = l ? Math.round(TIER_CAPACITY_MULT[l - 1] * 100) : 0, P = e.milestones || [];
+  let e = state, t = businessOf(e.business), o = scoreGame(e), A = Zr(o.valuation, e), a = mf(o.valuation, e), s = A ? Math.max(3, Math.min(100, (o.valuation - a) / (A.at - a) * 100)) : 100, r = Math.round(t.renovationCost * e.macro.cpi), n = Math.round(t.productLineCost * e.macro.cpi), i = !!Wr[e.business], l = e.storeTier >= MAX_STORE_TIER ? null : e.storeTier + 1, u = e.renovationMonthsLeft > 0 ? `Under construction: ${e.renovationMonthsLeft} month${e.renovationMonthsLeft > 1 ? "s" : ""} to go` : l ? e.cash < r ? `Need ${money(r)} cash` : e.ap < $A ? `Need ${$A} AP (work the shop to earn AP)` : "" : "Fully renovated", f = e.productLines >= MAX_PRODUCT_LINES ? "Menu is full" : e.cash < n ? `Need ${money(n)} cash` : e.ap < _A ? `Need ${_A} AP (work the shop to earn AP)` : "", g = (MARKETING_TIERS.find((h) => h.id === e.marketingTier) || {}).name || "None", c = l === 2 ? i ? "an outdoor patio with tables your customers will use" : "outdoor benches and planters" : l === 3 ? "more outdoor seating, planters and string lights" : "", v = Math.round(TIER_CAPACITY_MULT[e.storeTier - 1] * 100), m = l ? Math.round(TIER_CAPACITY_MULT[l - 1] * 100) : 0, P = e.milestones || [];
   return `
   <div class="g-head">
     <div class="g-val"><span class="lbl">Business value</span><b class="num">${money(o.valuation)}</b><span class="gchip" data-g="${o.grade}">${o.grade}</span></div>
     <span class="meter g-meter"><i style="width:${s.toFixed(0)}%"></i></span>
     <p class="note">${A ? `Next: <b>grade ${A.grade}</b> at ${money(A.at)}.` : "Top grade reached. Investors are calling."} Your value grows with <b>monthly profit</b> (boosted by <b>reputation</b>), plus cash, shop size and loyal regulars, minus loans.</p>
-    ${$r(o.grade)}
+    ${$r(o.grade, e)}
   </div>
   <h3 class="sec-h">Ways to grow</h3>
   <div class="g-rows">
@@ -8357,7 +8741,7 @@ function kf() {
   let t = `${state.marketingTier}|${state.business}`;
   t !== Me.adsKey && (xf(world, state.marketingTier, state.business), Me.adsKey = t);
 }
-var tn = "bizsim3d.tutorial", F = { on: false, i: 0, snap: null, phase: 0, beacon: null, t: 0, wait: 0 };
+var tn = "bizsim3d.tutorial", F = { on: false, i: 0, shown: 0, total: 0, snap: null, phase: 0, beacon: null, t: 0, wait: 0 };
 function If() {
   try {
     return !!localStorage.getItem(tn);
@@ -8381,6 +8765,7 @@ function Ka() {
   return null;
 }
 function Hf() {
+  if (touchy) return "Drag to look around";
   let e = typeof K < "u" ? K.mode : "drag";
   return e === "lock" ? "Move the mouse to look around" : e === "free" ? "Push the mouse toward the sides of the screen to turn" : "Drag with the mouse to look around";
 }
@@ -8392,7 +8777,7 @@ var Bt = [
     body: () => {
   let e = scoreGame(state);
   return `<p>You have <b>${money(state.cash)}</b>, an empty shop and <b>${state.maxMonths} months</b>. Your goal: make it <b>the most valuable business on the street</b>.</p>
-      ${$r(e.grade)}
+      ${$r(e.grade, state)}
       <p class="c-loop"><span>1 \xB7 Handle the people who need you</span><span>2 \xB7 Work the shop to earn AP</span><span>3 \xB7 Spend on growth</span><span>4 \xB7 Close the month, watch your value climb</span></p>`;
 },
     done: () => false
@@ -8400,7 +8785,7 @@ var Bt = [
   {
     id: "move",
     title: () => "Get your bearings",
-    body: () => `<p>${Hf()}, and walk with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>. Hold <kbd>Shift</kbd> to run.</p>`,
+    body: () => touchy ? `<p>${Hf()}, and tap anywhere on the street to walk there.</p>` : `<p>${Hf()}, and walk with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>. Hold <kbd>Shift</kbd> to run.</p>`,
     done: (e) => player && Math.hypot(player.x - e.x, player.z - e.z) > 3
   },
   {
@@ -8408,7 +8793,7 @@ var Bt = [
     title: () => "Someone needs you",
     body: () => {
   let e = Ka();
-  return e ? `<p>People with an orange <b>!</b> need a decision from you. Walk up to <b>${esc(e.name)}</b> (follow the arrow) and press <kbd>E</kbd>.</p>` : "<p>Walk up to anyone with an orange <b>!</b> and press <kbd>E</kbd>.</p>";
+  return touchy ? e ? `<p>People with an orange <b>!</b> need a decision from you. Tap <b>${esc(e.name)}</b> (follow the arrow) to walk over and talk.</p>` : "<p>Tap anyone with an orange <b>!</b> to walk over and talk.</p>" : e ? `<p>People with an orange <b>!</b> need a decision from you. Walk up to <b>${esc(e.name)}</b> (follow the arrow) and press <kbd>E</kbd>.</p>` : "<p>Walk up to anyone with an orange <b>!</b> and press <kbd>E</kbd>.</p>";
 },
     target: () => Ka()?.p ?? null,
     skipIf: () => !Ka() && !dialogOpen && state.completedCards.length === F.base.completed,
@@ -8417,7 +8802,7 @@ var Bt = [
   {
     id: "decide",
     title: () => "Make the call",
-    body: () => "<p>Press <kbd>Space</kbd> to hear them out, then pick an answer with <kbd>1</kbd>\u2013<kbd>3</kbd>. Choices move your <b>cash</b>, <b>reputation</b> and <b>team</b>. There's rarely a perfect answer.</p>",
+    body: () => touchy ? "<p>Tap to hear them out, then tap your answer. Choices move your <b>cash</b>, <b>reputation</b> and <b>team</b>. There's rarely a perfect answer.</p>" : "<p>Press <kbd>Space</kbd> to hear them out, then pick an answer with <kbd>1</kbd>\u2013<kbd>3</kbd>. Choices move your <b>cash</b>, <b>reputation</b> and <b>team</b>. There's rarely a perfect answer.</p>",
     done: () => state.completedCards.length > F.base.completed && !dialogOpen,
     retreat: () => !dialogOpen && state.completedCards.length === F.base.completed
   },
@@ -8425,7 +8810,7 @@ var Bt = [
     id: "work",
     title: () => "Work the shop, earn AP",
     skippable: true,
-    body: () => "<p>Head inside to the <b>register</b> (follow the arrow) and press <kbd>E</kbd> to work a shift. Work earns <b>Action Points (AP)</b>, shown up top. You spend AP to grow: ads, loans, renovations and new menu items. Work costs energy, so take breaks.</p>",
+    body: () => (touchy ? "<p>Tap the <b>register</b> inside (follow the arrow) to work a shift. Work earns" : "<p>Head inside to the <b>register</b> (follow the arrow) and press <kbd>E</kbd> to work a shift. Work earns") + " <b>Action Points (AP)</b>, shown up top. You spend AP to grow: ads, loans, renovations and new menu items. Work costs energy, so take breaks.</p>",
     target: () => world?.anchors?.register ? { x: world.anchors.register.x, z: world.anchors.register.z, y: 1.1 } : null,
     done: () => F.worked || state.month > F.base.month
   },
@@ -8433,13 +8818,13 @@ var Bt = [
     id: "books",
     title: () => "Know your numbers",
     skippable: true,
-    body: () => "<p>Press <kbd>B</kbd> to open your books: customers, sales, costs and profit. Close them when you're done.</p>",
+    body: () => `<p>${touchy ? "Tap <b>Books</b> up top" : "Press <kbd>B</kbd>"} to open your books: customers, sales, costs and profit. Close them when you're done.</p>`,
     done: () => F.sawBooks && !panelOpen
   },
   {
     id: "grow",
     title: () => "Plan your growth",
-    body: () => "<p>Press <kbd>G</kbd> (or the Grow button) to see your growth plan: your business value, what each upgrade does and what it costs. Upgrades show up on your street: a patio, signs, banners and more customers.</p>",
+    body: () => `<p>${touchy ? "Tap <b>Grow</b> up top" : "Press <kbd>G</kbd> (or the Grow button)"} to see your growth plan: your business value, what each upgrade does and what it costs. Upgrades show up on your street: a patio, signs, banners and more customers.</p>`,
     done: () => F.sawGrow && !panelOpen
   },
   // "Meet your mentor": done once the player has asked the mentor something and closed its panel.
@@ -8476,8 +8861,8 @@ var Bt = [
     final: true,
     title: () => "You've got the hang of it",
     body: () => {
-  let e = scoreGame(state), t = Zr(e.valuation);
-  return `<p>Your business is worth <b>${money(e.valuation)}</b> (grade <b>${e.grade}</b>).${t ? ` Reach ${money(t.at)} for grade ${t.grade}.` : ""} Repeat the loop each month, chase the milestones in <kbd>G</kbd>, and aim for an <b>A</b>. Stuck any time? Tap <b>Mentor</b>. You can replay this tutorial from the <b>?</b> menu.</p>`;
+  let e = scoreGame(state), t = Zr(e.valuation, state);
+  return `<p>Your business is worth <b>${money(e.valuation)}</b> (grade <b>${e.grade}</b>).${t ? ` Reach ${money(t.at)} for grade ${t.grade}.` : ""} Repeat the loop each month, chase the milestones under ${touchy ? "<b>Grow</b>" : "<kbd>G</kbd>"}, and aim for an <b>A</b>. Stuck any time? Tap <b>Mentor</b>. You can replay this tutorial from the <b>?</b> menu.</p>`;
 },
     done: () => false
   }
@@ -8494,7 +8879,7 @@ function Jo() {
   };
 }
 function An() {
-  !state || !world || (F.on = true, F.i = 0, F.snap = Jo(), F.base = Jo(), F.worked = false, F.sawBooks = false, F.sawGrow = false, F.acts = state.activitiesDone?.length ?? 0, F.wait = 0, $2("slate").hidden = true, $2("help").hidden = true, $2("btnHelp").setAttribute("aria-expanded", "false"), Wa(), exitPointerLock(), ue("tap"));
+  !state || !world || (F.on = true, F.i = 0, F.shown = 0, F.total = Bt.length - 2, F.snap = Jo(), F.base = Jo(), F.worked = false, F.sawBooks = false, F.sawGrow = false, F.acts = state.activitiesDone?.length ?? 0, F.wait = 0, $2("slate").hidden = true, $2("help").hidden = true, $2("btnHelp").setAttribute("aria-expanded", "false"), Wa(), exitPointerLock(), ue("tap"));
 }
 function qa(e = "done") {
   F.on = false, zf(e), $2("coach").hidden = true, $2("coach").className = "", Va(null), Ft?.();
@@ -8503,14 +8888,15 @@ function Ko() {
   if (!F.on) return;
   let e = Bt[F.i];
   if (e.final) return qa("done");
-  for (F.i++; F.i < Bt.length - 1 && Bt[F.i].skipIf?.(); ) F.i++;
+  for (F.i++; F.i < Bt.length - 1 && Bt[F.i].skipIf?.(); ) F.i++, F.total--;
+  F.i > 0 && F.i < Bt.length - 1 && F.shown++;
   F.snap = Jo(), Wa(), e.welcome && Ft?.(), F.i > 1 && ue("good", 0.35);
 }
 function Wa() {
-  let e = Bt[F.i], t = $2("coach"), o = Bt.length - 2;
-  !e || !t || (t.className = e.welcome ? "welcome" : e.final ? "final" : "", $2("slate").hidden = true, t.innerHTML = `<div class="c-top"><span>${e.welcome ? "BizSim \xB7 how to play" : e.final ? "Tutorial complete" : `Step ${F.i} of ${o}`}</span><button type="button" class="c-skip" id="coachSkip">${e.final ? "Close" : "Skip tutorial"}</button></div>
+  let e = Bt[F.i], t = $2("coach"), o = Math.max(F.shown, F.total);
+  !e || !t || (t.className = e.welcome ? "welcome" : e.final ? "final" : "", $2("slate").hidden = true, t.innerHTML = `<div class="c-top"><span>${e.welcome ? "BizSim \xB7 how to play" : e.final ? "Tutorial complete" : `Step ${F.shown} of ${o}`}</span><button type="button" class="c-skip" id="coachSkip">${e.final ? "Close" : "Skip tutorial"}</button></div>
     <h4>${esc(e.title())}</h4>${e.body()}
-    ${e.welcome ? '<div class="c-row"><button type="button" class="primary" id="coachGo">Show me how <kbd>Space</kbd></button></div>' : e.final ? `<div class="c-row"><button type="button" class="primary" id="coachGo">Let's go <kbd>Space</kbd></button><button type="button" class="secondary" id="coachGrow">Open my growth plan</button></div>` : e.skippable ? '<div class="c-row"><button type="button" class="c-skip" id="coachStep">Skip this step</button></div>' : ""}`, t.hidden = false, $2("coachSkip").onclick = () => qa(e.final ? "done" : "skipped"), $2("coachGo") && ($2("coachGo").onclick = () => Ko()), $2("coachStep") && ($2("coachStep").onclick = () => Ko()), $2("coachGrow") && ($2("coachGrow").onclick = () => {
+    ${e.welcome ? `<div class="c-row"><button type="button" class="primary" id="coachGo">Show me how${touchy ? "" : " <kbd>Space</kbd>"}</button></div>` : e.final ? `<div class="c-row"><button type="button" class="primary" id="coachGo">Let's go${touchy ? "" : " <kbd>Space</kbd>"}</button><button type="button" class="secondary" id="coachGrow">Open my growth plan</button></div>` : e.skippable ? '<div class="c-row"><button type="button" class="c-skip" id="coachStep">Skip this step</button></div>' : ""}`, t.hidden = false, $2("coachSkip").onclick = () => qa(e.final ? "done" : "skipped"), $2("coachGo") && ($2("coachGo").onclick = () => Ko()), $2("coachStep") && ($2("coachStep").onclick = () => Ko()), $2("coachGrow") && ($2("coachGrow").onclick = () => {
     qa("done"), No();
   }));
 }
