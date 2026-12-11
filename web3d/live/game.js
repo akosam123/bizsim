@@ -9358,8 +9358,11 @@ function startRunWith(e, t) {
     let a = Ki(e);
     a.monthsPassed > 0 && (o = a.state.awayRecap, e = { ...a.state, awayRecap: null });
   }
-  e.runId || (e = { ...e, runId: newRunId() }), runId = e.runId;
-  state = e, o && (e.gameOver ? store.del(SAVE_KEY) : save()), $2("setup").hidden = true;
+  let minted = !e.runId;
+  minted && (e = { ...e, runId: newRunId() }), runId = e.runId;
+  // Write a freshly minted id out now. Left to the next autosave, a player who
+  // resumes and closes straight away would come back as a second run.
+  state = e, o && (e.gameOver ? store.del(SAVE_KEY) : save()), minted && !o && !e.gameOver && save(), $2("setup").hidden = true;
   let A = $2("fade");
   $2("fadeText").textContent = t ? "Opening day" : "Back to work", A.classList.add("on"), setTimeout(() => {
     mode = "play", seatScene = null, closeRequested = false, buildWorld(e.business, e.location, e.ownerName), VA = null, cam.orbit = false, cam.pitch = PLAY_VIEW.pitch, cam.dist = PLAY_VIEW.dist, cam.yaw = PLAY_VIEW.yaw, curDist = PLAY_VIEW.dist, curPitch = PLAY_VIEW.pitch, player = addPerson(new Person(ownerLook(e))), player.speed = WALK, player.place(0, 2.7, Math.PI), cam.target.set(0, 1, 2.7), curDist = cam.dist, curPitch = cam.pitch;
