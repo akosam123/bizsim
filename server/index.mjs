@@ -198,6 +198,26 @@ const routes = {
     return send(res, 204, {});
   },
 
+  // The whole file, for keeping. This host wipes its filesystem on every deploy
+  // and on every spin-up, so without a disk the only way the numbers survive is
+  // for you to pull them down first:
+  //   curl -o backup.jsonl "https://<host>/telemetry/raw?t=<TELEMETRY_TOKEN>"
+  'GET /telemetry/raw': (req, res) => {
+    const want = process.env.TELEMETRY_TOKEN || '';
+    const got = new URL(req.url, 'http://x').searchParams.get('t') || '';
+    // Unlike the summary, this is the raw events, so it is never open.
+    if (!want) return send(res, 503, { error: 'Set TELEMETRY_TOKEN to use this.' });
+    if (got !== want) return send(res, 401, { error: 'Not allowed.' });
+    let raw = '';
+    try { raw = readFileSync(TEL_PATH, 'utf8'); } catch { }
+    res.writeHead(200, {
+      'content-type': 'application/x-ndjson',
+      'content-disposition': 'attachment; filename="telemetry.jsonl"',
+      ...corsHeaders(),
+    });
+    return res.end(raw);
+  },
+
   // A funnel you can read in a browser, so the numbers are usable without
   // downloading anything. Set TELEMETRY_TOKEN and pass ?t= to keep it private.
   'GET /telemetry/summary': (req, res) => {

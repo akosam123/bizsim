@@ -21,5 +21,19 @@ services:
         value: "300"
       - key: TELEMETRY_TOKEN    # add your own secret, then read /telemetry/summary?t=<it>
         sync: false
+      # Playtest events are written to a file, and this plan's filesystem is wiped
+      # on every deploy AND every time the free instance spins back up, so the
+      # numbers never accumulate. Two ways out:
+      #   1. Keep the free plan and back the file up yourself before each deploy:
+      #      curl -o backup.jsonl "https://<your-service>.onrender.com/telemetry/raw?t=<TELEMETRY_TOKEN>"
+      #   2. Move to a paid instance and give it a real disk. Render only allows
+      #      disks on paid plans, so change `plan: free` above first, then
+      #      uncomment BOTH the env var and the disk block below.
+      # - key: TELEMETRY_DIR
+      #   value: /var/data
       # Accounts and the leaderboard stay off: they trust the client for scores
       # and cannot send email yet. Set ENABLE_ACCOUNTS=1 only when that is fixed.
+  #  disk:                     # uncomment with TELEMETRY_DIR above, on a paid plan
+  #    name: telemetry
+  #    mountPath: /var/data
+  #    sizeGB: 1

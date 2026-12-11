@@ -7596,6 +7596,11 @@ var saveBroken = false;
 var TELEMETRY_URL = (() => {
   try { return String(window.BIZSIM_TELEMETRY_URL ?? "").replace(/\/$/, ""); } catch { return ""; }
 })(), PLAYER_KEY = "bizsim3d.anon", runId = null;
+var newRunId = () => (crypto.randomUUID?.() ?? String(Date.now()) + Math.random()).slice(0, 18);
+// The run id used to live only in this page's memory, so the moment a player
+// closed the tab and came back, every event after it reported no run at all --
+// and the server's funnel skips those. It belongs in the save, with the run.
+warmTelemetry();
 function anonPlayer() {
   let id = store.get(PLAYER_KEY);
   if (!id) {
@@ -7607,19 +7612,66 @@ function anonPlayer() {
 function playedMs(e) {
   return Math.round((e?.month ?? 0) * (e?.monthMs || ca) + (e?.activeMs || 0));
 }
-function track(event, data) {
-  if (!TELEMETRY_URL) return;
+var PENDING_KEY = "bizsim3d.telemetry.pending", MAX_PENDING = 20;
+function readPending() {
   try {
-    let url = `${TELEMETRY_URL}/telemetry`,
-      body = JSON.stringify({ v: 1, event, run: runId, player: anonPlayer(), at: Date.now(), ...data });
+    let a = JSON.parse(store.get(PENDING_KEY) || "[]");
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
+  }
+}
+// The host this talks to sleeps when nobody is playing, and waking it takes the
+// better part of a minute. A fire-and-forget POST into that window is simply
+// lost -- and the event most likely to land in it is "start", the one the whole
+// funnel is measured against. So a failed event is kept and sent next time.
+function holdForLater(body) {
+  try {
+    let q = readPending();
+    q.push(body), q.length > MAX_PENDING && (q = q.slice(-MAX_PENDING)), store.set(PENDING_KEY, JSON.stringify(q));
+  } catch {
+  }
+}
+function postEvent(body, keep = true) {
+  return fetch(`${TELEMETRY_URL}/telemetry`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
     // keepalive lets this outlive the page, which is what the leave event needs.
     // sendBeacon would send in credentials mode "include", and a browser then
     // refuses a wildcard allow-origin, so this stays on fetch.
-    void fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body, keepalive: true, credentials: "omit", mode: "cors"
-    }).catch(() => {});
+    body: JSON.stringify(body), keepalive: true, credentials: "omit", mode: "cors"
+  }).then((r) => {
+    if (!r.ok && r.status !== 204 && keep) throw new Error(String(r.status));
+  }).catch(() => {
+    keep && holdForLater(body);
+  });
+}
+function flushPending() {
+  if (!TELEMETRY_URL) return;
+  let q = readPending();
+  if (!q.length) return;
+  // Clear first: a second failure re-queues, and nothing is sent twice.
+  store.set(PENDING_KEY, "[]");
+  for (let body of q) void postEvent(body);
+}
+// Wake the host while the player is still in the setup wizard, so the first
+// real event meets a server that is already up. Costs one request and nothing
+// is read from the answer.
+function warmTelemetry() {
+  if (!TELEMETRY_URL) return;
+  try {
+    void fetch(`${TELEMETRY_URL}/health`, { credentials: "omit", mode: "cors" })
+      .then(() => flushPending()).catch(() => flushPending());
+  } catch {
+  }
+}
+function track(event, data) {
+  if (!TELEMETRY_URL) return;
+  try {
+    void postEvent({ v: 1, event, run: runId, player: anonPlayer(), at: Date.now(), ...data },
+      // A page that is closing cannot be told the send failed, so there is
+      // nothing to keep: queueing it would only duplicate what did get through.
+      event !== "leave");
   } catch {
   }
 }
@@ -9286,7 +9338,7 @@ function renderSetup() {
     }
     persist();
     let avatar = { skin: 0, hair: 0, hairColor: 0, look: { ...sel.look } };
-    runId = (crypto.randomUUID?.() ?? String(Date.now()) + Math.random()).slice(0, 18);
+    runId = newRunId();
     let len = runLengthOf(sel.length);
     track("start", {
       business: sel.business, location: sel.location, length: sel.length,
@@ -9294,7 +9346,7 @@ function renderSetup() {
       w: window.innerWidth, h: window.innerHeight,
       touch: matchMedia("(pointer: coarse)").matches
     });
-    beginPlay(), startRunWith(applyCarry(freshState(sel.business, sel.location, sel.name, avatar, sel.length)), true);
+    beginPlay(), startRunWith({ ...applyCarry(freshState(sel.business, sel.location, sel.name, avatar, sel.length)), runId }, true);
   }), $2("continueRun")?.addEventListener("click", () => {
     let s = loadSave();
     s && (beginPlay(), startRunWith(s, false));
@@ -9306,6 +9358,7 @@ function startRunWith(e, t) {
     let a = Ki(e);
     a.monthsPassed > 0 && (o = a.state.awayRecap, e = { ...a.state, awayRecap: null });
   }
+  e.runId || (e = { ...e, runId: newRunId() }), runId = e.runId;
   state = e, o && (e.gameOver ? store.del(SAVE_KEY) : save()), $2("setup").hidden = true;
   let A = $2("fade");
   $2("fadeText").textContent = t ? "Opening day" : "Back to work", A.classList.add("on"), setTimeout(() => {
