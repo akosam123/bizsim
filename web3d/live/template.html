@@ -124,6 +124,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
 
 /* ---------- month slate ---------- */
+#clockLeft.held { color: var(--accent); }
+#paused { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(12,14,18,0.72); backdrop-filter: blur(3px); }
+#paused .p-card { background: var(--ink-1); border: 1px solid var(--line); border-radius: 16px; padding: 26px 30px; display: grid; gap: 10px; justify-items: center; text-align: center; min-width: 260px; }
+#paused .p-card p { margin: 0; font-size: 15px; }
+#paused .p-card .note { margin: 0; }
 #slate {
   position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 78px); transform: translateX(-50%);
   width: min(560px, calc(100% - 32px)); background: var(--paper); color: var(--paper-ink); border-radius: var(--r);
@@ -226,6 +231,24 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
 .choice b { font-size: 15px; }
 .choice small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
 .note { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 0; }
+.rota-list { display: grid; gap: 0; }
+.rota-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px dotted var(--line); }
+.rota-row:last-child { border-bottom: 0; }
+.rota-row > span:first-child { display: grid; gap: 1px; min-width: 0; }
+.rota-row b { font-size: 15px; }
+.rota-row small { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.rota-acts { display: flex; gap: 6px; flex: none; }
+.rota-acts button { padding: 6px 11px; font-size: 13px; }
+.rota-row.asking { border-bottom: 0; padding-bottom: 2px; }
+.pill.want { background: rgba(242,182,50,0.16); border-color: rgba(242,182,50,0.5); color: var(--accent); font-size: 12px; }
+.rota-want { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 10px 0; border-bottom: 1px dotted var(--line); }
+.rota-want > span { display: grid; gap: 2px; min-width: 0; }
+.rota-want em { font-size: 13.5px; line-height: 1.45; color: var(--text); }
+.rota-want small { color: var(--muted); font-size: 12.5px; }
+.rota-want button { flex: none; padding: 6px 11px; font-size: 13px; }
+.danger { border-color: rgba(214,92,76,0.55); color: #e08e82; }
+.danger:hover:not([disabled]) { border-color: #d65c4c; }
+.primary.danger { background: #c4503f; color: #fff; }
 .menu-list { display: grid; gap: 0; }
 .menu-list div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px dotted var(--line); font-size: 15px; }
 .primary {
@@ -237,6 +260,18 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
 .recap-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 16px; }
 .recap-head .big { font-family: var(--f-mono); font-size: 34px; font-weight: 600; }
 .story { font-size: 15.5px; line-height: 1.55; margin: 0; font-style: italic; color: var(--text); }
+.keep { border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 6px; text-align: left; }
+.keep.new { border-color: var(--accent); background: rgba(242,182,50,0.07); }
+.keep p { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.keep ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13.5px; }
+.swing { margin: 0; font-size: 14px; font-weight: 600; }
+.swing.pos { color: var(--cash); }
+.swing.neg { color: #e08e82; }
+.hushed { opacity: 0; transform: translateY(5px); }
+tr.hushed > td { opacity: 0; }
+.pl tr, .news li, .swing { transition: opacity 260ms ease, transform 260ms ease; }
+.pl tr > td { transition: opacity 260ms ease; }
+@media (prefers-reduced-motion: reduce) { .hushed { opacity: 1; transform: none; } tr.hushed > td { opacity: 1; } }
 .news { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; display: grid; gap: 4px; }
 
 /* ---------- setup ---------- */
@@ -470,6 +505,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
       <button class="hud-card hud-btn" id="btnMap" type="button">Map<kbd class="key">M</kbd></button>
       <button class="hud-card hud-btn" id="btnView" type="button" aria-pressed="false"><span class="long">1st person</span><span class="short">1st</span><kbd class="key">V</kbd></button>
       <button class="hud-card hud-btn" id="btnGrow" type="button">Grow<kbd class="key">G</kbd></button>
+        <button class="hud-card hud-btn" id="btnPause" type="button">Pause<kbd class="key">P</kbd></button>
       <button class="hud-card hud-btn" id="btnBooks" type="button">Books<kbd class="key">B</kbd></button>
       <button class="hud-card hud-btn" id="btnHelp" type="button" aria-expanded="false">?<kbd class="key">H</kbd></button>
     </div>
@@ -487,7 +523,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
     Move the mouse to look · <kbd>Tab</kbd> shows the cursor · <kbd>Esc</kbd> frees it · scroll to zoom<br>
     <kbd>M</kbd> map: jump to any place · <kbd>V</kbd> first/third person<br>
     <kbd>E</kbd> to talk and use things · <kbd>Space</kbd> to continue<br>
-    <kbd>1</kbd>–<kbd>3</kbd> pick a choice · <kbd>B</kbd> books · <kbd>G</kbd> grow · <kbd>H</kbd> this help<br>
+    <kbd>1</kbd>–<kbd>3</kbd> pick a choice · <kbd>P</kbd> pause · <kbd>B</kbd> books · <kbd>G</kbd> grow · <kbd>H</kbd> this help<br>
     People with an orange <b>!</b> need a decision. When they're handled, see Priya in the office to close the month.
     <div class="go-row" style="margin-top:8px"><button class="secondary" type="button" id="btnGfx">Graphics: High</button><button class="secondary" type="button" id="btnSound">Sound: On</button><button class="secondary" type="button" id="btnMouse">Mouse: Locked</button><button class="secondary" type="button" id="btnTutorial">Replay tutorial</button><button class="secondary" type="button" id="btnTitle">Save and go to title</button></div>
   </div>
@@ -497,6 +533,7 @@ table.pl tr.total td { border-bottom: 0; border-top: 1px solid var(--muted); fon
 
   <button id="prompt" type="button" hidden></button>
   <div id="toasts" aria-live="polite"></div>
+  <div id="paused" hidden><div class="p-card"><span class="lbl">Paused</span><p>The month is holding where you left it.</p><button class="primary" type="button" id="pauseGo">Back to it</button><span class="note">Press <kbd>P</kbd> or <kbd>Esc</kbd></span></div></div>
   <div id="slate" hidden role="status"></div>
 
   <section id="dialog" hidden aria-live="polite"></section>
