@@ -107,7 +107,7 @@ const TEL_KEYS = [
   'event', 'run', 'player', 'at', 'business', 'location', 'length', 'months', 'minutes',
   'month', 'revenue', 'profit', 'cash', 'stock', 'stockBought', 'waste', 'customers',
   'reputation', 'morale', 'condition', 'loan', 'share', 'decisions', 'bankrupt',
-  'grade', 'valuation', 'playMs', 'w', 'h', 'touch',
+  'grade', 'valuation', 'playMs', 'w', 'h', 'touch', 'daily',
 ];
 function telClean(body) {
   const out = {};

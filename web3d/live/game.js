@@ -1724,15 +1724,95 @@ function grantWant(s, id) {
   };
 }
 // Once a month: new asks appear, and the ones you have left sitting bite.
-function stepWants(A) {
+// Seeded dice. Every roll that can move money, people or rivals comes from here,
+// keyed on the run's seed, the month and what the roll is for. Each system gets
+// its own stream, so a choice in one can never shift the luck of another, and
+// reopening a panel or reloading a save rolls exactly what it rolled before.
+function hash32(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+function mulberry32(a) {
+  return () => {
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    return t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t, ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function rng(s, purpose) {
+  return mulberry32(hash32(`${s?.seed ?? 0}|${s?.month ?? 0}|${purpose}`));
+}
+// Today's city. The date picks the seed, the trade and the street, so everyone
+// who plays today opens the same shop against the same rivals and the same luck.
+// Six months, and none of the head starts earned on earlier runs.
+function todayKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function dailyOf(key = todayKey()) {
+  let seed = hash32(`bizsim-daily|${key}`);
+  return { key, seed, business: BUSINESSES[seed % BUSINESSES.length].id, location: LOCATIONS[(seed >>> 8) % LOCATIONS.length].id, length: "quick" };
+}
+function dayLabel(key) {
+  return new Date(`${key}T12:00:00`).toLocaleDateString(void 0, { month: "short", day: "numeric" });
+}
+function readDaily() {
+  try {
+    return JSON.parse(store.get(DAILY_RESULTS_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+// Only the first finish counts. Replaying the same city knowing what is coming
+// is practice, and the result you already posted stands.
+function recordDaily(s, score) {
+  let all = readDaily();
+  if (all[s.daily]) return { ...all[s.daily], first: false };
+  let r = { grade: score.grade, valuation: Math.round(score.valuation), bankrupt: !!s.bankrupt, months: s.history.length };
+  all[s.daily] = r;
+  let keys = Object.keys(all).sort();
+  for (let k of keys.slice(0, Math.max(0, keys.length - 60))) delete all[k];
+  return store.set(DAILY_RESULTS_KEY, JSON.stringify(all)), { ...r, first: true };
+}
+function dailyLine(key, r) {
+  let d = dailyOf(key), biz = businessOf(d.business).name, loc = locationOf(d.location).name;
+  return `BizSim, ${dayLabel(key)}: ${biz}, ${loc}. Grade ${r.grade}, ${r.bankrupt ? `closed after ${r.months} months` : `valued at ${money(r.valuation)}`}.`;
+}
+function dailyCardHtml() {
+  let d = dailyOf(), done = readDaily()[d.key], live = loadSave(DAILY_SAVE_KEY), going = live?.daily === d.key,
+    biz = businessOf(d.business).name, loc = locationOf(d.location).name,
+    sub = done ? `Your result: grade ${done.grade}, ${done.bankrupt ? "closed early" : money(done.valuation)}. Play again for practice.` : going ? `Month ${live.month + 1} of 6. Pick up where you left it.` : "6 months. Everyone gets the same street and the same luck today.";
+  return `<button class="tile daily" type="button" id="dailyRun">
+    <span class="lbl">Today's city \xB7 ${dayLabel(d.key)}</span>
+    <b>${going ? "Continue: " : ""}${esc(biz)}, ${esc(loc)}</b>
+    <small>${sub}</small>
+  </button>`;
+}
+var dailyMode = false;
+function startDaily() {
+  let d = dailyOf(), live = loadSave(DAILY_SAVE_KEY);
+  if (dailyMode = false, live?.daily === d.key) return beginPlay(), startRunWith(live, false);
+  let avatar = { skin: 0, hair: 0, hairColor: 0, look: { ...sel.look } }, len = runLengthOf(d.length);
+  runId = newRunId(), track("start", {
+    business: d.business, location: d.location, length: d.length, months: len.months, minutes: len.minutes, daily: true,
+    w: window.innerWidth, h: window.innerHeight, touch: matchMedia("(pointer: coarse)").matches
+  });
+  let st = freshState(d.business, d.location, sel.name, avatar, d.length, d.seed);
+  st = { ...st, daily: d.key, runId, log: [...st.log, `\u{1F4C5} Today's city. Everyone playing today got this street, these rivals and this luck.`] };
+  beginPlay(), startRunWith(st, true);
+}
+function newSeed() {
+  return (crypto.getRandomValues?.(new Uint32Array(1))[0] ?? Math.floor(Math.random() * 4294967296)) >>> 0;
+}
+function stepWants(A, r = Math.random) {
   A.roster = A.roster.map((m) => {
     if (m.role === "manager") return m;
     if (m.want) {
       let months = (m.want.months ?? 0) + 1;
       return { ...m, morale: clamp2(m.morale - (months >= 3 ? 7 : 4), 0, 100), want: { ...m.want, months } };
     }
-    if (Math.random() > 0.22) return m;
-    let pool = WANTS.filter((w) => w.id !== "thanks" || m.morale < 70), total = pool.reduce((a, w) => a + w.weight(m), 0), roll = Math.random() * total;
+    if (r() > 0.22) return m;
+    let pool = WANTS.filter((w) => w.id !== "thanks" || m.morale < 70), total = pool.reduce((a, w) => a + w.weight(m), 0), roll = r() * total;
     for (let w of pool) if ((roll -= w.weight(m)) <= 0) return { ...m, want: { id: w.id, months: 0 } };
     return m;
   });
@@ -1751,7 +1831,7 @@ function canHire(s) {
   return s.staff >= MAX_STAFF ? { ok: false, why: "The floor is full." } : s.ap < HIRE_AP ? { ok: false, why: `Needs ${HIRE_AP} AP. You have ${s.ap}.` } : canSpendEnergy(s, HIRE_ENERGY);
 }
 function hireOne(s) {
-  let m = genStaff();
+  let m = genStaff("staff", 0, rng(s, "hire:" + s.roster.length), s.roster.map((p) => p.name));
   return {
     ...s, staff: s.staff + 1, ap: s.ap - HIRE_AP, roster: [...s.roster, m],
     log: [...s.log, `\u{1F91D} Took ${m.name} on. ${money(wagePerHead(s))} a month, skill ${m.skill}.`]
@@ -1823,23 +1903,23 @@ function competitorAttractiveness(c2) {
   let rampUp = Math.min(1, 0.5 + c2.monthsActive * 0.085), openingBuzz = c2.monthsActive <= 1 ? 1.15 : 1;
   return c2.strength * rampUp * openingBuzz;
 }
-function stepCompetitors(e, recentMargin) {
+function stepCompetitors(e, recentMargin, r = Math.random) {
   let loc = locationOf(e.location), headlines = [], competitors = e.competitors.map((c2) => ({ ...c2, monthsActive: c2.monthsActive + 1 })), you = playerAttractiveness(e);
   competitors = competitors.filter((c2) => {
     let exitChance = (competitorAttractiveness(c2) < you * 0.62 ? 0.22 : 0.02) + Math.max(0, c2.monthsActive - 14) * 0.02;
-    return Math.random() < exitChance ? (headlines.push(`\u{1F3EA} ${c2.name} closed its doors. One less rival on the street.`), false) : true;
+    return r() < exitChance ? (headlines.push(`\u{1F3EA} ${c2.name} closed its doors. One less rival on the street.`), false) : true;
   });
   let maxRivals = e.location === "high" ? 3 : e.location === "average" ? 2 : 1;
   if (competitors.length < maxRivals) {
     let marginLure = Math.min(0.6, Math.max(0, recentMargin) * 2), boomLure = e.macro.phase === "boom" ? 0.35 : e.macro.phase === "recession" ? -0.5 : 0, entryChance = loc.competitorPressure * 0.09 * (1 + marginLure + boomLure);
-    if (Math.random() < entryChance) {
+    if (r() < entryChance) {
       let pool = NAME_POOLS[e.business], used = new Set(competitors.map((c2) => c2.name)), available = pool.filter((n) => !used.has(n));
       if (available.length) {
-        let m = STANCES[Math.floor(Math.random() * STANCES.length)], c2 = {
-          id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
-          name: available[Math.floor(Math.random() * available.length)],
+        let m = STANCES[Math.floor(r() * STANCES.length)], c2 = {
+          id: `rv-${e.month}-${Math.floor(r() * 1e6)}`,
+          name: available[Math.floor(r() * available.length)],
           stance: m,
-          strength: 0.45 + Math.random() * 0.4,
+          strength: 0.45 + r() * 0.4,
           monthsActive: 0
         };
         competitors.push(c2), headlines.push(`\u{1F3E2} ${c2.name} just opened nearby \u2014 ${STANCE_DESC[c2.stance]}.`);
@@ -1991,10 +2071,10 @@ var EVENTS = [
   {
     id: "breakdown",
     weight: (s) => s.month < 4 || s.condition >= 45 ? 0 : 0.5 + (45 - s.condition) / 22,
-    roll: (s) => ({
+    roll: (s, r = Math.random) => ({
       headline: "\u{1F527} The equipment finally gave out \u2014 you knew it was coming. Emergency repairs hurt.",
       good: false,
-      cashDelta: -Math.round((1500 + Math.random() * 2e3) * s.macro.cpi),
+      cashDelta: -Math.round((1500 + r() * 2e3) * s.macro.cpi),
       conditionDelta: 30
     })
   },
@@ -2017,16 +2097,16 @@ var EVENTS = [
     })
   }
 ];
-function maybeRollEvent(e) {
-  if (Math.random() > 0.45) return null;
+function maybeRollEvent(e, r = Math.random) {
+  if (r() > 0.45) return null;
   let weights = EVENTS.map((s) => s.weight(e)), active = new Set(e.effects.map((e2) => e2.id));
   EVENTS.forEach((e2, i) => {
     active.has(e2.id) && (weights[i] = 0);
   });
   let total = weights.reduce((a2, b) => a2 + b, 0);
   if (total <= 0) return null;
-  let a = Math.random() * total;
-  for (let i = 0; i < EVENTS.length; i++) if (a -= weights[i], a <= 0) return EVENTS[i].roll(e);
+  let a = r() * total;
+  for (let i = 0; i < EVENTS.length; i++) if (a -= weights[i], a <= 0) return EVENTS[i].roll(e, r);
   return null;
 }
 function resolveChoice(s, optionIndex) {
@@ -2107,14 +2187,14 @@ var PHASE_HEADLINES = {
   downturn: "\u{1F4F0} Economic slowdown: shoppers are tightening their belts.",
   recession: "\u{1F4F0} Recession declared. Expect lean months ahead."
 };
-function stepMacro(m) {
-  let probs = TRANSITIONS[m.phase], fatigueShift = Math.min(0.15, Math.max(0, (m.monthsInPhase - 8) * 0.02)), A = Math.random() * (1 - fatigueShift * 0), nextPhase = m.phase, idx = PHASES.indexOf(m.phase), adjusted = probs.map((p, i) => i === idx ? p - fatigueShift : p + fatigueShift / 3), total = adjusted.reduce((a, b) => a + b, 0);
-  A = Math.random() * total;
+function stepMacro(m, r = Math.random) {
+  let probs = TRANSITIONS[m.phase], fatigueShift = Math.min(0.15, Math.max(0, (m.monthsInPhase - 8) * 0.02)), A = r() * (1 - fatigueShift * 0), nextPhase = m.phase, idx = PHASES.indexOf(m.phase), adjusted = probs.map((p, i) => i === idx ? p - fatigueShift : p + fatigueShift / 3), total = adjusted.reduce((a, b) => a + b, 0);
+  A = r() * total;
   for (let c = 0; c < PHASES.length; c++) if (A -= adjusted[c], A <= 0) {
     nextPhase = PHASES[c];
     break;
   }
-  let phaseChanged = nextPhase !== m.phase, params = PHASE_PARAMS[nextPhase], inflation = params.inflationMonthly * (0.7 + Math.random() * 0.6), f = m.cpi * (1 + inflation), g = m.confidence + (params.confidence - m.confidence) * 0.35;
+  let phaseChanged = nextPhase !== m.phase, params = PHASE_PARAMS[nextPhase], inflation = params.inflationMonthly * (0.7 + r() * 0.6), f = m.cpi * (1 + inflation), g = m.confidence + (params.confidence - m.confidence) * 0.35;
   return {
     macro: {
       phase: nextPhase,
@@ -2149,28 +2229,31 @@ var clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), FIRST_NAMES = [
   "Pete",
   "Simone"
 ], staffSeq = 0;
-function genStaff(role = "staff", t = 0) {
+function genStaff(role = "staff", t = 0, r = Math.random, taken = []) {
   staffSeq += 1;
-  let o = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
+  // Two people with one name on a crew of six reads as a bug, not a coincidence.
+  let free = FIRST_NAMES.filter((n) => !taken.includes(n)), names = free.length ? free : FIRST_NAMES, o = names[Math.floor(r() * names.length)];
   return {
     id: `st-${Date.now().toString(36)}-${staffSeq}`,
     name: o,
-    skill: role === "manager" ? 4 : 1 + Math.floor(Math.random() * 2),
-    hustle: 35 + Math.floor(Math.random() * 60),
-    morale: 60 + Math.floor(Math.random() * 20),
+    skill: role === "manager" ? 4 : 1 + Math.floor(r() * 2),
+    hustle: 35 + Math.floor(r() * 60),
+    morale: 60 + Math.floor(r() * 20),
     monthsEmployed: t,
     role
   };
 }
-function buildRoster(count, monthsEmployed = 0) {
-  return Array.from({ length: Math.max(1, count) }, () => genStaff("staff", monthsEmployed));
+function buildRoster(count, monthsEmployed = 0, r = Math.random) {
+  let out = [];
+  for (let i = 0; i < Math.max(1, count); i++) out.push(genStaff("staff", monthsEmployed, r, out.map((p) => p.name)));
+  return out;
 }
 function managerOf(s) {
   return s.roster.find((m) => m.role === "manager") ?? null;
 }
-function reconcileRoster(e) {
+function reconcileRoster(e, r = Math.random) {
   let roster = e.roster.map((m) => ({ ...m }));
-  for (; roster.length < e.staff; ) roster.push(genStaff());
+  for (; roster.length < e.staff; ) roster.push(genStaff("staff", 0, r, roster.map((p) => p.name)));
   for (; roster.length > e.staff && roster.length > 1; ) {
     let cuttable = roster.filter((m) => m.role !== "manager");
     if (!cuttable.length) break;
@@ -2497,10 +2580,10 @@ function takeBreak(s) {
     log: [...s.log, `\u{1F334} You took a real week off. ${mgr.name} kept the lights on.`]
   };
 }
-function ventureMonthly(v, t) {
+function ventureMonthly(v, t, r = Math.random) {
   let monthsOpen = t.month - v.openedMonth;
   if (monthsOpen <= 0) return 0;
-  let ramp = Math.min(1, monthsOpen / 3), base = (700 + v.managerSkill * 550) * t.macro.cpi, swing = (t.macro.confidence - 0.95) * 5e3, noise = (Math.random() - 0.45) * 1400;
+  let ramp = Math.min(1, monthsOpen / 3), base = (700 + v.managerSkill * 550) * t.macro.cpi, swing = (t.macro.confidence - 0.95) * 5e3, noise = (r() - 0.45) * 1400;
   return Math.round((base + swing + noise) * ramp);
 }
 // What an inspector would actually write down in THIS shop, today.
@@ -2543,14 +2626,14 @@ var VEGA_TRADE = {
     "Towels are going from the dryer straight onto the counter."
   ]
 };
-function vegaFindings(e) {
+function vegaFindings(e, r = Math.random) {
   let out = [];
   if (e.condition < 50) out.push("The floor tile inside the door is lifting. That is a trip hazard and a claim.");
   if (e.condition < 35) out.push("Extraction has not been properly degreased this year. I can see it from here.");
   if (e.morale < 45) out.push("Nobody on shift could tell me who is actually responsible for opening checks.");
   if (e.staff <= 1 && e.business !== "barber") out.push("One person cannot cover the counter and the back safely. That is how people get hurt.");
   let pool = (VEGA_TRADE[e.business] ?? VEGA_TRADE.convenience).slice();
-  while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
   return out.slice(0, 3);
 }
 var FIRST = [
@@ -2571,30 +2654,30 @@ var FIRST = [
   "Ova",
   "Quan"
 ], seq = 0, uid = () => `bb-${Date.now().toString(36)}-${seq++}`;
-function makeBarber(partial = {}) {
-  let t = partial.skill ?? 1 + Math.floor(Math.random() * 4);
+function makeBarber(partial = {}, r = Math.random) {
+  let t = partial.skill ?? 1 + Math.floor(r() * 4);
   return {
     id: uid(),
-    name: FIRST[Math.floor(Math.random() * FIRST.length)],
+    name: FIRST[Math.floor(r() * FIRST.length)],
     skill: t,
-    clientele: partial.clientele ?? Math.floor(Math.random() * 12),
+    clientele: partial.clientele ?? Math.floor(r() * 12),
     monthsHeld: 0,
-    reliability: partial.reliability ?? 30 + Math.floor(Math.random() * 50),
+    reliability: partial.reliability ?? 30 + Math.floor(r() * 50),
     rentOwed: 0,
     ...partial
   };
 }
-function rollApplicants(e, count = 1) {
+function rollApplicants(e, count = 1, r = Math.random) {
   let out = [];
   for (let i = 0; i < count; i++) {
-    let b = makeBarber(), pitches = [
+    let b = makeBarber({}, r), pitches = [
       `${b.clientele} heads that follow me. I just need a chair.`,
       "Between shops right now. Can start Monday.",
       "My old spot raised rent. I cut clean, ask anybody.",
       "Building my book. Give me a mirror and I'll fill it.",
       "I keep my station spotless and I pay on the first."
     ];
-    out.push({ ...b, pitch: pitches[Math.floor(Math.random() * pitches.length)] });
+    out.push({ ...b, pitch: pitches[Math.floor(r() * pitches.length)] });
   }
   return out;
 }
@@ -2608,11 +2691,11 @@ function churnChance(b, t) {
   let green = Math.max(0, 3 - b.monthsHeld) * 0.11, rootedness = Math.min(0.28, b.clientele * 6e-3), unreliable = (100 - b.reliability) / 100 * 0.14, shabby = t.condition < 45 ? 0.09 : 0, quiet = t.reputation < 40 ? 0.06 : 0;
   return Math.max(0.02, green + unreliable + shabby + quiet - rootedness);
 }
-function settleBarberMonth(e, walkInsPerMonth) {
+function settleBarberMonth(e, walkInsPerMonth, r = Math.random) {
   let log = [], rent = chairRent(e), working = e.ownerChair ? e.barbers.length + 1 : e.barbers.length, result = { rentCollected: 0, unpaid: 0, ownerCuts: 0, walkInsServed: 0, left: [], newRegulars: 0 }, servable = Math.min(walkInsPerMonth, working * 170);
   result.walkInsServed = Math.round(servable);
   let perBarber = working > 0 ? servable / working : 0, barbers = e.barbers.map((b) => ({ ...b }));
-  for (let b of barbers) Math.random() * 100 < b.reliability + 25 ? (result.rentCollected += rent, b.rentOwed = 0, b.reliability = Math.min(100, b.reliability + 2)) : (result.unpaid += rent, b.rentOwed += rent, b.reliability = Math.max(0, b.reliability - 8), log.push(`\u{1F4B8} ${b.name} came up short on chair rent this month.`));
+  for (let b of barbers) r() * 100 < b.reliability + 25 ? (result.rentCollected += rent, b.rentOwed = 0, b.reliability = Math.min(100, b.reliability + 2)) : (result.unpaid += rent, b.rentOwed += rent, b.reliability = Math.max(0, b.reliability - 8), log.push(`\u{1F4B8} ${b.name} came up short on chair rent this month.`));
   for (let f of barbers) {
     let converted = perBarber * (0.05 + f.skill * 0.02) * (e.reputation / 100) * loyaltyRamp(businessOf("barber"), locationOf(e.location), (e.month ?? 0) + 1);
     f.clientele = Math.round(f.clientele + converted), result.newRegulars += Math.round(converted), f.monthsHeld += 1;
@@ -2623,7 +2706,7 @@ function settleBarberMonth(e, walkInsPerMonth) {
     result.ownerCuts = Math.round(perBarber * ticket);
   }
   let staying = [];
-  for (let f of barbers) Math.random() < churnChance(f, e) ? (result.left.push(f.name), log.push(f.monthsHeld <= 2 ? `\u{1F6AA} ${f.name} cleared out their station after ${f.monthsHeld} month${f.monthsHeld === 1 ? "" : "s"}. Barely warmed the seat.` : `\u{1F6AA} ${f.name} left after ${f.monthsHeld} months and took ${f.clientele} regulars with them.`)) : staying.push(f);
+  for (let f of barbers) r() < churnChance(f, e) ? (result.left.push(f.name), log.push(f.monthsHeld <= 2 ? `\u{1F6AA} ${f.name} cleared out their station after ${f.monthsHeld} month${f.monthsHeld === 1 ? "" : "s"}. Barely warmed the seat.` : `\u{1F6AA} ${f.name} left after ${f.monthsHeld} months and took ${f.clientele} regulars with them.`)) : staying.push(f);
   result.rentCollected > 0 && log.push(`\u{1F488} Chair rent collected: $${result.rentCollected.toLocaleString()} from ${barbers.length - result.left.length + result.left.length} chair${barbers.length === 1 ? "" : "s"}.`);
   let empty = Math.max(0, e.chairs - staying.length);
   return empty > 0 && log.push(`\u{1FA91} ${empty} chair${empty === 1 ? "" : "s"} sitting empty \u2014 that's $${(empty * rent).toLocaleString()} you didn't earn.`), { barbers: staying, result, log };
@@ -2643,10 +2726,10 @@ function runHours(r) {
   let half = Math.round(mins / 30) / 2;
   return `~${half % 1 ? half.toFixed(1) : half} hr`;
 }
-function freshState(business, location, o = "", A = { skin: 0, hair: 0, hairColor: 0 }, lengthId = "full") {
+function freshState(business, location, o = "", A = { skin: 0, hair: 0, hairColor: 0 }, lengthId = "full", seed = newSeed()) {
   let biz = businessOf(business), loc = locationOf(location), startingStaff = Math.max(1, Math.round(biz.baseCapacityPerDay / biz.custPerStaffPerDay));
   return {
-    roster: buildRoster(startingStaff),
+    seed, roster: buildRoster(startingStaff, 0, rng({ seed, month: 0 }, "roster")),
     unattendedStreak: 0,
     energy: 100,
     ap: 0,
@@ -2729,7 +2812,7 @@ function applyCarry(st) {
   have.includes("float") && (out.cash += 2500);
   have.includes("contact") && (out.supplierDealMonths = 2);
   if (have.includes("second") && st.business !== "barber") {
-    let mgr = genStaff("manager", 2);
+    let mgr = genStaff("manager", 2, rng(st, "carry"), st.roster.map((p) => p.name));
     out.staff = st.staff + 1, out.roster = [...st.roster, mgr];
   }
   have.includes("stamina") && (out.ap = 3);
@@ -2803,6 +2886,7 @@ function payStaffBonus(s) {
   };
 }
 function endMonth(prev) {
+  let R = (p) => rng(prev, p), rIgnored = R("ignored"), rSkill = R("skill");
   let biz = businessOf(prev.business), loc = locationOf(prev.location), A = {
     ...prev,
     effects: prev.effects.map((e) => ({ ...e })),
@@ -2822,8 +2906,8 @@ function endMonth(prev) {
       let fx = c.ignored;
       fx?.repDelta && (A.reputation = clamp2(A.reputation + fx.repDelta, 0, 100));
       fx?.moraleDelta && (A.morale = clamp2(A.morale + fx.moraleDelta, 0, 100));
-      fx?.lingering && Math.random() < (fx.chance ?? 0.5) && (A.effects.push({ ...fx.lingering }), A.log.push(`\u26A0\uFE0F ${fx.lingering.label} \u2014 because nobody dealt with it.`));
-      !fx && Math.random() < 0.3 && A.effects.push({
+      fx?.lingering && rIgnored() < (fx.chance ?? 0.5) && (A.effects.push({ ...fx.lingering }), A.log.push(`\u26A0\uFE0F ${fx.lingering.label} \u2014 because nobody dealt with it.`));
+      !fx && rIgnored() < 0.3 && A.effects.push({
         id: "dropped-ball",
         label: "A dropped ball",
         monthsLeft: 2,
@@ -2845,16 +2929,16 @@ function endMonth(prev) {
       planDemandMult *= 1 - drift, A.morale = clamp2(A.morale - 1.5 * (streak - 1), 0, 100), A.condition = clamp2(A.condition - 2 * (streak - 1), 0, 100), A.log.push(streak <= 1 ? `\u{1F9ED} ${mgr.name} ran the month without you. Steady hands.` : `\u{1F4C9} ${mgr.name} kept the lights on, but that's month ${streak} without you \u2014 corners are getting cut.`);
     } else planDemandMult *= 0.22, planCogsMult *= 1.06, A.morale = clamp2(A.morale - 9, 0, 100), A.log.push("\u{1F6AA} Nobody came to open up. The shop sat dark most days \u2014 the bills didn't.");
   } else A.unattendedStreak = 0;
-  A.roster = reconcileRoster(A).map((m) => ({
+  A.roster = reconcileRoster(A, R("roster")).map((m) => ({
     ...m,
     monthsEmployed: m.monthsEmployed + 1,
     morale: clamp2(m.morale + (A.morale - m.morale) * 0.25, 0, 100),
-    skill: m.hustle >= 65 && m.skill < 5 && Math.random() < 0.09 ? m.skill + 1 : m.skill
+    skill: m.hustle >= 65 && m.skill < 5 && rSkill() < 0.09 ? m.skill + 1 : m.skill
   }));
-  let macroStep = stepMacro(A.macro);
+  let macroStep = stepMacro(A.macro, R("macro"));
   A.macro = macroStep.macro, macroStep.headline && (headlines.push(macroStep.headline), A.log.push(macroStep.headline));
   let cpi = A.macro.cpi;
-  if (A.interestRate = clamp2(A.interestRate + (A.macro.rateAnchor - A.interestRate) * 0.18 + (Math.random() - 0.5) * 0.5, 2, 14), A.inspectionDue) {
+  if (A.interestRate = clamp2(A.interestRate + (A.macro.rateAnchor - A.interestRate) * 0.18 + (R("rate")() - 0.5) * 0.5, 2, 14), A.inspectionDue) {
     A.inspectionDue = false;
     let prevRecord = A.history[A.history.length - 1];
     if ((!prevRecord || A.staff >= Math.ceil(prevRecord.customers / 30 / biz.custPerStaffPerDay)) && A.fatigue < 70 && A.morale >= 40) {
@@ -2875,9 +2959,9 @@ function endMonth(prev) {
       headlines.push(Ce), A.log.push(Ce), eventLabels.push(Ce);
     }
   }
-  let ev = maybeRollEvent(A), eventHeadline = null, eventGood = true;
+  let ev = maybeRollEvent(A, R("event")), eventHeadline = null, eventGood = true;
   ev && (eventHeadline = ev.headline, eventGood = ev.good, eventLabels.push(ev.headline), ev.effect && A.effects.push({ ...ev.effect }), ev.repDelta && (A.reputation = clamp2(A.reputation + ev.repDelta, 0, 100)), ev.cashDelta && (A.cash += ev.cashDelta), ev.rateDelta && (A.interestRate = clamp2(A.interestRate + ev.rateDelta, 2, 14)), ev.conditionDelta && (A.condition = clamp2(A.condition + ev.conditionDelta, 0, 100)), ev.armsInspection && (A.inspectionDue = true), ev.choice && (A.pendingChoice = ev.choice), A.log.push(eventHeadline));
-  let lastRec = A.history[A.history.length - 1], recentMargin = lastRec && lastRec.revenue > 0 ? lastRec.profit / lastRec.revenue : 0.1, comp = stepCompetitors(A, recentMargin);
+  let lastRec = A.history[A.history.length - 1], recentMargin = lastRec && lastRec.revenue > 0 ? lastRec.profit / lastRec.revenue : 0.1, comp = stepCompetitors(A, recentMargin, R("rivals"));
   A.competitors = comp.competitors, comp.headlines.forEach((h) => {
     headlines.push(h), A.log.push(h);
   });
@@ -2898,9 +2982,9 @@ function endMonth(prev) {
   let shut = isClosedForReno(A);
   let loyalPerDay = A.loyalty * 3 / 30 * (1 - A.fatigue / 100 * 0.3) * A.macro.confidence, demandPerDay = shut ? 0 : walkInPerDay + loyalPerDay, capacity = biz.baseCapacityPerDay * TIER_CAPACITY_MULT[A.storeTier - 1] * (A.pavementLicence ? 1.12 : 1), served = Math.min(demandPerDay, capacity) * stockMult, lostToCapacity = Math.max(0, demandPerDay - capacity), staffNeeded = Math.max(1, Math.ceil(served / biz.custPerStaffPerDay)), staffRatio = A.staff / staffNeeded;
   shut ? (A.morale = clamp2(A.morale - 3, 0, 100), A.log.push("\u{1F6A7} Closed all month. The crew that stayed spent it under dust sheets.")) : staffRatio >= 1 ? (A.morale = clamp2(A.morale + 2, 0, 100), A.reputation = clamp2(A.reputation + 1, 0, 100)) : staffRatio >= 0.75 ? (A.morale = clamp2(A.morale - 6, 0, 100), A.reputation = clamp2(A.reputation - 1, 0, 100), A.log.push("\u26A0\uFE0F Slightly understaffed \u2014 the team is stretched.")) : (A.morale = clamp2(A.morale - 12, 0, 100), A.reputation = clamp2(A.reputation - 3, 0, 100), A.log.push("\u{1F6A8} Badly understaffed \u2014 long waits and a burned-out team."));
-  shut || stepWants(A);
+  shut || stepWants(A, R("wants"));
   let serviceMult = 0.75 + A.morale / 100 * 0.3, unhappiest = A.roster.filter((m) => m.role !== "manager").sort((a, b) => a.morale - b.morale)[0];
-  if (unhappiest && unhappiest.morale < 32 && A.staff > 1 && Math.random() < 0.35) {
+  if (unhappiest && unhappiest.morale < 32 && A.staff > 1 && R("quit")() < 0.35) {
     A.staff -= 1, A.roster = A.roster.filter((m) => m.id !== unhappiest.id);
     let y = `\u{1F44B} ${unhappiest.name} quit after ${unhappiest.monthsEmployed} months. You saw it coming \u2014 and didn't move.`;
     headlines.push(y), A.log.push(y);
@@ -2927,11 +3011,11 @@ function endMonth(prev) {
   A.loyalty = clamp2(A.loyalty + newRegulars - A.loyalty * churnRate, 0, loc.populationCap);
   let ticket = biz.baseTicket * localTicketMult(biz, loc) * priceMult * (1 + A.productLines * 0.06) * cpi, supplierDiscount = A.supplierDealMonths > 0 ? 0.92 : 1, cogsMult = A.effects.reduce((m, e) => m * e.cogsMult, 1) * supplierDiscount * planCogsMult, managerCount = A.roster.filter((m) => m.role === "manager").length, isBarber = A.business === "barber", revenue, cogs, wages;
   if (isBarber) {
-    let settle2 = shut ? { barbers: A.barbers.map((b) => ({ ...b })), log: ["\u{1F6A7} The chairs sat empty all month \u2014 no rent collected while you were closed."], result: { rentCollected: 0, unpaid: 0, ownerCuts: 0, walkInsServed: 0, left: [], newRegulars: 0 } } : settleBarberMonth(A, customers2);
+    let settle2 = shut ? { barbers: A.barbers.map((b) => ({ ...b })), log: ["\u{1F6A7} The chairs sat empty all month \u2014 no rent collected while you were closed."], result: { rentCollected: 0, unpaid: 0, ownerCuts: 0, walkInsServed: 0, left: [], newRegulars: 0 } } : settleBarberMonth(A, customers2, R("chairs"));
     A.barbers = settle2.barbers, settle2.log.forEach((l) => {
       A.log.push(l), headlines.push(l);
     }), revenue = settle2.result.rentCollected + settle2.result.ownerCuts, cogs = settle2.result.ownerCuts * 0.08 * cogsMult, wages = Math.round(managerCount * MANAGER_WAGE_PREMIUM * biz.wagePerStaff * loc.wageMult * cpi), A.loyalty = A.barbers.reduce((a, b) => a + b.clientele, 0), !shut && A.ownerChair && logEnergy(A, -10, "Worked your own chair");
-    let applicants = rollApplicants(A, Math.max(0, A.chairs - A.barbers.length) > 0 ? 1 + (Math.random() < 0.4 ? 1 : 0) : 0);
+    let applicants = rollApplicants(A, Math.max(0, A.chairs - A.barbers.length) > 0 ? 1 + (R("applicant-count")() < 0.4 ? 1 : 0) : 0, R("applicants"));
     A.chairApplicants = applicants, applicants.length && A.log.push(`\u{1F488} ${applicants.length === 1 ? "A barber is" : `${applicants.length} barbers are`} asking about a chair.`);
   } else revenue = customers2 * ticket, cogs = revenue * biz.cogsRate * cogsMult, wages = Math.round((A.staff + managerCount * MANAGER_WAGE_PREMIUM) * biz.wagePerStaff * loc.wageMult * cpi * (shut ? RENO_WAGE_SHARE : 1));
   let overhead = Math.round(A.rentCurrent * 0.22 + (isBarber ? A.chairs * 90 : A.staff * 130) * cpi + revenue * 0.015), marketingCost = Math.round(mkt.cost * cpi), interestPaid = A.loan * A.interestRate / 100 / 12;
@@ -2966,7 +3050,7 @@ function endMonth(prev) {
   A.supplierDealMonths > 0 && (A.supplierDealMonths -= 1);
   let ventureProfit = 0;
   for (let v of A.ventures) {
-    let net = ventureMonthly(v, { ...A, month });
+    let net = ventureMonthly(v, { ...A, month }, R("venture:" + v.name));
     ventureProfit += net, net !== 0 && A.log.push(net >= 0 ? `\u{1F3EA} ${v.name} sent up $${net.toLocaleString()} \u2014 ${v.managerName} is holding it down.` : `\u{1F3EA} ${v.name} lost $${Math.abs(net).toLocaleString()} this month. ${v.managerName} is fighting the market.`);
   }
   A.cash += ventureProfit;
@@ -3082,7 +3166,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
   "marketing-review": 3,
   "bank-visit": 4,
   "staffing-review": 3
-}, pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)], FLAVOR = {
+}, pickOne = (r, arr) => arr[Math.floor(r() * arr.length)], FLAVOR = {
   restaurant: {
     item: "menu",
     gear: "walk-in fridge",
@@ -3220,8 +3304,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     id: "equipment",
     category: "ops",
     weight: (e) => e.month < 3 || e.condition >= 60 ? 0 : 0.7 + (60 - e.condition) / 40,
-    build: (e) => {
-  let t = FLAVOR[e.business], o = we(1400, e.macro.cpi), A = we(350, e.macro.cpi), a = Math.random() < 0.4;
+    build: (e, dice = Math.random) => {
+  let t = FLAVOR[e.business], o = we(1400, e.macro.cpi), A = we(350, e.macro.cpi), a = dice() < 0.4;
   return {
       id: "equipment",
       venue: "back",
@@ -3366,8 +3450,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     id: "supplier-squeeze",
     category: "ops",
     weight: (e) => e.supplierDealMonths > 0 ? 0.3 : 1,
-    build: (e) => {
-  let t = FLAVOR[e.business], o = Math.random() < 0.5;
+    build: (e, dice = Math.random) => {
+  let t = FLAVOR[e.business], o = dice() < 0.5;
   return {
       id: "supplier-squeeze",
       venue: "street",
@@ -3554,8 +3638,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     id: "experiment",
     category: "growth",
     weight: (e) => 0.7 + e.fatigue / 80,
-    build: (e) => {
-  let t = FLAVOR[e.business], o = Math.random() < 0.75;
+    build: (e, dice = Math.random) => {
+  let t = FLAVOR[e.business], o = dice() < 0.75;
   return {
       id: "experiment",
       venue: "inside",
@@ -3591,7 +3675,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     id: "community",
     category: "growth",
     weight: (e) => 0.6 + locationOf(e.location).segmentMix.locals,
-    build: (e) => {
+    build: (e, dice = Math.random) => {
   let t = we(500, e.macro.cpi);
   return {
       id: "community",
@@ -3600,7 +3684,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
       speaker: "regular",
       mood: "neutral",
       lines: [
-        `Dear, I'm here on official business today. I'm with ${pickOne([
+        `Dear, I'm here on official business today. I'm with ${pickOne(dice, [
           "the little-league team",
           "the street fair committee",
           "the school fundraiser",
@@ -4033,8 +4117,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     id: "vega-walkthrough",
     category: "ops",
     weight: (e) => e.inspectionDue ? 0 : 0.6,
-    build: (e) => {
-  let t = we(600, e.macro.cpi), found = vegaFindings(e),
+    build: (e, dice = Math.random) => {
+  let t = we(600, e.macro.cpi), found = vegaFindings(e, dice),
     list = found.map((f, i) => `${i + 1}. ${f}`).join("\n");
   return {
       id: "vega-walkthrough",
@@ -4067,7 +4151,7 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
           hint: "You know what they are now. Fixing them is on you.",
           energy: 14,
           tone: "thrifty",
-          effects: Math.random() < 0.35 ? { lingering: {
+          effects: dice() < 0.35 ? { lingering: {
             id: "unseen-issue",
             label: found[0],
             monthsLeft: 2,
@@ -4126,8 +4210,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     category: "growth",
     unsuited: ["convenience", "barber"],
     weight: (e) => 0.5 + e.reputation / 150,
-    build: (e) => {
-  let t = FLAVOR[e.business], o = we(400, e.macro.cpi), A = Math.random() < 0.7, a = Math.random() < 0.5;
+    build: (e, dice = Math.random) => {
+  let t = FLAVOR[e.business], o = we(400, e.macro.cpi), A = dice() < 0.7, a = dice() < 0.5;
   return {
       id: "local-critic",
       venue: "inside",
@@ -4309,8 +4393,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
   let t = (e.month + 2) % 12 + 1, o = businessOf(e.business);
   return Math.min(Math.abs(t - o.peakMonth), 12 - Math.abs(t - o.peakMonth)) <= 1 ? 1.6 : 0.2;
 },
-    build: (e) => {
-  let t = we(700, e.macro.cpi), o = Math.random() < 0.35;
+    build: (e, dice = Math.random) => {
+  let t = we(700, e.macro.cpi), o = dice() < 0.35;
   return {
       id: "rush-prep",
       venue: "back",
@@ -4362,8 +4446,8 @@ var DECISIONS_PER_MONTH = 4, COOLDOWNS = {
     id: "mystery-shopper",
     category: "ops",
     weight: (e) => e.staff >= 2 ? 0.6 : 0.2,
-    build: (e) => {
-  let t = FLAVOR[e.business], o = we(300, e.macro.cpi), A = Math.random() < 0.5;
+    build: (e, dice = Math.random) => {
+  let t = FLAVOR[e.business], o = we(300, e.macro.cpi), A = dice() < 0.5;
   return {
       id: "mystery-shopper",
       venue: "office",
@@ -4530,18 +4614,19 @@ function chainToCard(c2) {
   };
 }
 function drawCards(e) {
+  let dr = rng(e, "draw");
   let cards = [];
   e.pendingChoice && cards.push(choiceToCard(e.pendingChoice));
   let byCat = (cat) => CARDS.filter((d) => d.category === cat), drawn = /* @__PURE__ */ new Set(), speakersUsed = new Set(cards.map((card) => card.speaker)), drawFrom = (pool, anySpeaker = false) => {
     let avail = pool.filter((d) => !drawn.has(d.id) && (e.cooldowns?.[d.id] ?? 0) <= 0 && !(d.unsuited ?? []).includes(e.business)), weights = avail.map((d) => d.weight(e)), total = weights.reduce((a, b) => a + b, 0);
     if (total <= 0) return null;
-    let r = Math.random() * total;
+    let r = dr() * total;
     for (let i = 0; i < avail.length; i++) if (r -= weights[i], r <= 0) {
-      let built = avail[i].build(e);
+      let built = avail[i].build(e, rng(e, "card:" + avail[i].id));
       return !anySpeaker && speakersUsed.has(built.speaker) ? (drawn.add(avail[i].id), drawFrom(pool, false) ?? drawFrom(pool, true)) : (drawn.add(avail[i].id), speakersUsed.add(built.speaker), built);
     }
     return null;
-  }, shape = ["ops", "growth", "strategic", Math.random() < 0.5 ? "ops" : "growth"];
+  }, shape = ["ops", "growth", "strategic", dr() < 0.5 ? "ops" : "growth"];
   // A consequence you posted forward comes first, but never doubles up a face:
   // one person cannot be two of your four conversations. It waits a month.
   for (let c2 of e.chains ?? []) {
@@ -4580,7 +4665,7 @@ function applyOption(e, card, optionIndex) {
   let fx = opt.effects;
   return fx && (fx.demandMult && (next.plan.demandMult *= fx.demandMult), fx.cogsMult && (next.plan.cogsMult *= fx.cogsMult), fx.repDelta && (next.plan.repDelta += fx.repDelta), fx.moraleDelta && (next.plan.moraleDelta += fx.moraleDelta), fx.fatigueDelta && (next.plan.fatigueDelta += fx.fatigueDelta), fx.loyaltyDelta && (next.plan.loyaltyDelta += fx.loyaltyDelta), fx.conditionDelta && (next.condition = Math.max(0, Math.min(100, next.condition + fx.conditionDelta))), fx.lingering && next.effects.push({ ...fx.lingering })), next.plan.decisionsMade += 1, next.cooldowns = { ...next.cooldowns, [card.id]: COOLDOWNS[card.id] ?? 3 }, opt.tone && (next.choiceStats = { ...next.choiceStats, [opt.tone]: (next.choiceStats?.[opt.tone] ?? 0) + 1 }), next;
 }
-var pick = (arr) => arr[Math.floor(Math.random() * arr.length)], MONTH_NAMES = [
+var pickR = Math.random, pick = (arr) => arr[Math.floor(pickR() * arr.length)], MONTH_NAMES = [
   "January",
   "February",
   "March",
@@ -4668,6 +4753,7 @@ var PHASE_LINES = {
   ]
 };
 function monthOpen(s) {
+  pickR = rng(s, "open");
   let cal = calendarMonth(s.month + 1), season = seasonOf(cal), name = s.ownerName ? `, ${s.ownerName}` : "";
   if (isClosedForReno(s)) return [
     `${monthName(s.month + 1)}, year ${yearOf(s.month + 1)}. The hoarding is still up${name}. Your ${businessOf(s.business).name.toLowerCase()} sells nothing this month.`,
@@ -4682,6 +4768,7 @@ function monthOpen(s) {
   return s.fatigue > 55 ? lines.push(pick(STATE_HOOKS.highFatigue)) : s.morale < 45 ? lines.push(pick(STATE_HOOKS.lowMorale)) : s.cash < 6e3 ? lines.push(pick(STATE_HOOKS.lowCash)) : s.competitors.length >= 2 ? lines.push(pick(STATE_HOOKS.rivals)) : s.reputation > 70 && lines.push(pick(STATE_HOOKS.highRep)), lines.join(" ");
 }
 function monthRecap(r, s) {
+  pickR = rng(s, "recap");
   let profitLine = r.profit >= 4e3 ? pick([
     `A genuinely great month \u2014 ${fmtMoney(r.profit)} to the good.`,
     `You count the month out at +${fmtMoney(r.profit)}. This is what it's supposed to feel like.`
@@ -7296,7 +7383,7 @@ function menuHtml(s) {
     }).join("")}
     </div>`;
 }
-function endHtml(s, score, led, gained) {
+function endHtml(s, score, led, gained, daily) {
   let best = s.history.reduce((A, r) => r.profit > A ? r.profit : A, -1 / 0), keeps = carriedNow(led),
     next = CARRY.find((c2) => GRADE_ORDER.indexOf(c2.grade) === GRADE_ORDER.indexOf(led?.best ?? "D") + (led?.best ? 1 : 0));
   return `<div class="card">
@@ -7311,7 +7398,13 @@ function endHtml(s, score, led, gained) {
     </div>
     ${gained?.length ? `<div class="keep new"><span class="lbl">You take this with you</span>${gained.map((c2) => `<p><b>${esc(c2.name)}.</b> ${esc(c2.blurb)}</p>`).join("")}</div>` : ""}
     ${keeps.length ? `<div class="keep"><span class="lbl">Your next shop opens with</span><ul>${keeps.map((c2) => `<li>${esc(c2.name)}</li>`).join("")}</ul>${next ? `<p class="note">Reach grade ${next.grade} for ${esc(next.name.toLowerCase())}.</p>` : ""}</div>` : next ? `<p class="note">Finish a run above grade D and you keep something for the next one.</p>` : ""}
-    <div class="go-row" style="justify-content:center"><button class="primary" type="button" id="endAgain">Start a new run</button></div>
+    ${daily ? `<div class="keep${daily.first ? " new" : ""}"><span class="lbl">Today's city \xB7 ${dayLabel(s.daily)}</span>
+      ${daily.first ? "" : `<p>Your first finish stands: grade ${daily.grade}. This one was practice.</p>`}
+      <p id="endShare">${esc(dailyLine(s.daily, daily))}</p></div>` : ""}
+    <div class="go-row" style="justify-content:center">
+      ${daily ? '<button class="secondary" type="button" id="endCopy">Copy result</button>' : '<button class="secondary" type="button" id="endReplay">Play this city again</button>'}
+      <button class="primary" type="button" id="endAgain">Start a new run</button>
+    </div>
   </div>`;
 }
 var HAIR_NAMES = {
@@ -7385,7 +7478,7 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     last = setupStep === SETUP_STEPS.length - 1,
     body = "";
   if (step.id === "biz")
-    body = `<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
+    body = `${dailyCardHtml()}<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
   else if (step.id === "loc")
     body = `<div class="opts-grid">${LOCATIONS.map((l) => `<button class="tile" type="button" data-loc="${l.id}" aria-pressed="${sel2.location === l.id}"><b>${l.name}</b><small>${esc(l.blurb)}</small><span class="num">${money(l.rent)}/mo rent</span></button>`).join("")}</div>
       ${fitHtml(sel2.business, sel2.location)}`;
@@ -7421,7 +7514,7 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     </div>
     <footer class="wiz-foot">
       <button class="secondary" type="button" id="wizBack"${setupStep === 0 ? " disabled" : ""}>Back</button>
-      ${last ? '<button class="primary" type="button" id="startRun">Open the doors</button>' : '<button class="primary" type="button" id="wizNext">Next</button>'}
+      ${last ? `<button class="primary" type="button" id="startRun">${dailyMode ? "Open today's city" : "Open the doors"}</button>` : '<button class="primary" type="button" id="wizNext">Next</button>'}
     </footer>
   </div>`;
 }
@@ -7543,7 +7636,7 @@ function recordRun(grade, bankrupt) {
   return led = { best: best ?? led.best, runs: led.runs + 1 }, store.set(LEDGER_KEY, JSON.stringify(led)), led;
 }
 var carriedNow = (led = readLedger()) => led.best ? CARRY.filter((c2) => GRADE_ORDER.indexOf(c2.grade) <= GRADE_ORDER.indexOf(led.best)) : [];
-var $2 = $, SAVE_KEY = "bizsim3d.save.v1", PREF_KEY = "bizsim3d.setup.v2", GFX_KEY = "bizsim3d.gfx", WALK = 2.2, RUN = 4.8;
+var $2 = $, SAVE_KEY = "bizsim3d.save.v1", DAILY_SAVE_KEY = "bizsim3d.save.daily", DAILY_RESULTS_KEY = "bizsim3d.daily.v1", PREF_KEY = "bizsim3d.setup.v2", GFX_KEY = "bizsim3d.gfx", WALK = 2.2, RUN = 4.8;
 window.__bizsimBooted = true;
 var failBoot = (msg) => window.__bizsimFail?.(msg), canvas2 = $2("view");
 function makeRenderer() {
@@ -7762,7 +7855,7 @@ function track(event, data) {
 function save() {
   if (!state || state.gameOver) return;
   state.lastPlayedAt = Date.now();
-  if (store.set(SAVE_KEY, JSON.stringify(state))) {
+  if (store.set(saveKeyFor(state), JSON.stringify(state))) {
     saveBroken && (saveBroken = false, toast("Saving again. Your run is safe.", "good"));
     return;
   }
@@ -7770,7 +7863,7 @@ function save() {
   // and the least load-bearing, so drop the old end of it and try once more.
   if (state.log.length > 80) {
     let trimmed = { ...state, log: state.log.slice(-80) };
-    if (store.set(SAVE_KEY, JSON.stringify(trimmed))) return void (state.log = trimmed.log);
+    if (store.set(saveKeyFor(state), JSON.stringify(trimmed))) return void (state.log = trimmed.log);
   }
   saveBroken || (saveBroken = true, slate(
     "Your progress is not being saved",
@@ -7778,8 +7871,9 @@ function save() {
     14e3
   ));
 }
-function loadSave() {
-  let raw = store.get(SAVE_KEY);
+var saveKeyFor = (s) => s?.daily ? DAILY_SAVE_KEY : SAVE_KEY;
+function loadSave(key = SAVE_KEY) {
+  let raw = store.get(key);
   if (!raw) return null;
   try {
     let s = JSON.parse(raw);
@@ -8302,7 +8396,7 @@ function closeMonth() {
       bankrupt: !!state.bankrupt, playMs: playedMs(state)
     });
     for (let npc of cast.values()) npc.cards.length && (npc.cards = [], releaseNpc(npc));
-    refreshTasks(), state.gameOver ? store.del(SAVE_KEY) : save(), fade.classList.remove("on"), tod = 1, world.setTime(1), refreshHud(state);
+    refreshTasks(), state.gameOver ? store.del(saveKeyFor(state)) : save(), fade.classList.remove("on"), tod = 1, world.setTime(1), refreshHud(state);
     let next = state.gameOver ? "the results" : `${monthName(state.month + 1)}`;
     let panel = openPanel(`${monthName(outcome.record.month)} closes`, recapHtml(outcome, story, next), void 0, { noClose: true });
     countUp($2("recapBig"), outcome.record.profit, 1100, signed);
@@ -8331,10 +8425,23 @@ function showEnd() {
     bankrupt: !!state.bankrupt, cash: Math.round(state.cash), playMs: playedMs(state)
   });
   let before = readLedger(), led = recordRun(score.grade, !!state.bankrupt), gained = CARRY.filter((c2) => c2.grade === led.best && led.best !== before.best);
-  el.innerHTML = endHtml(state, score, led, gained), el.hidden = false;
+  let daily = state.daily ? recordDaily(state, score) : null;
+  el.innerHTML = endHtml(state, score, led, gained, daily), el.hidden = false;
   for (let id of ["hud", "tasks", "minimap", "crosshair"]) $2(id).hidden = true;
   $2("endAgain").addEventListener("click", () => {
-    el.hidden = true, store.del(SAVE_KEY), state = null, showSetup();
+    el.hidden = true, store.del(saveKeyFor(state)), state = null, showSetup();
+  });
+  $2("endCopy")?.addEventListener("click", (ev) => {
+    // Some browsers refuse the clipboard. Then the line is selected for you instead.
+    let line = $2("endShare").textContent, said = (t) => (ev.target.textContent = t),
+      pick2 = () => (getSelection().selectAllChildren($2("endShare")), said("Selected"));
+    navigator.clipboard ? navigator.clipboard.writeText(line).then(() => said("Copied"), pick2) : pick2();
+  });
+  // Same city, same luck, a second go at it. Only for your own runs: today's
+  // city already has its own button on the first screen.
+  $2("endReplay")?.addEventListener("click", () => {
+    let s = state, again = { ...applyCarry(freshState(s.business, s.location, s.ownerName, s.avatar, s.runLength, s.seed)), runId: newRunId() };
+    el.hidden = true, store.del(saveKeyFor(s)), state = null, beginPlay(), startRunWith(again, true);
   });
 }
 var talkPartner = null;
@@ -8952,7 +9059,7 @@ function sf() {
   return !touchy && (K.mode === "free" || K.mode === "lock" && lockBlocked);
 }
 function resetSetupStep() {
-  setupStep = 0;
+  setupStep = 0, dailyMode = false;
 }
 function beginPlay() {
   if (!cA() || lockBlocked || document.pointerLockElement === canvas2) return;
@@ -9452,7 +9559,11 @@ function renderSetup() {
   let step = (to) => {
     setupStep = Math.max(0, Math.min(SETUP_STEPS.length - 1, to)), renderSetup();
   };
-  $2("wizBack")?.addEventListener("click", () => step(setupStep - 1));
+  $2("wizBack")?.addEventListener("click", () => (dailyMode = false, step(setupStep - 1)));
+  $2("dailyRun")?.addEventListener("click", () => {
+    if (sel.name || loadSave(DAILY_SAVE_KEY)?.daily === todayKey()) return startDaily();
+    dailyMode = true, step(SETUP_STEPS.length - 1);
+  });
   $2("wizNext")?.addEventListener("click", () => step(setupStep + 1));
   let nameIn = $2("ownerName"), startBtn = $2("startRun"), check = () => {
     if (!nameIn || !startBtn) return;
@@ -9466,7 +9577,7 @@ function renderSetup() {
       nameIn.focus();
       return;
     }
-    persist();
+    if (persist(), dailyMode) return startDaily();
     let avatar = { skin: 0, hair: 0, hairColor: 0, look: { ...sel.look } };
     runId = newRunId();
     let len = runLengthOf(sel.length);
@@ -9488,11 +9599,13 @@ function startRunWith(e, t) {
     let a = Ki(e);
     a.monthsPassed > 0 && (o = a.state.awayRecap, e = { ...a.state, awayRecap: null });
   }
+  let seeded = e.seed == null;
+  seeded && (e = { ...e, seed: newSeed() });
   let minted = !e.runId;
   minted && (e = { ...e, runId: newRunId() }), runId = e.runId;
   // Write a freshly minted id out now. Left to the next autosave, a player who
   // resumes and closes straight away would come back as a second run.
-  state = e, o && (e.gameOver ? store.del(SAVE_KEY) : save()), minted && !o && !e.gameOver && save(), $2("setup").hidden = true;
+  state = e, o && (e.gameOver ? store.del(saveKeyFor(e)) : save()), (minted || seeded) && !o && !e.gameOver && save(), $2("setup").hidden = true;
   let A = $2("fade");
   $2("fadeText").textContent = t ? "Opening day" : "Back to work", A.classList.add("on"), setTimeout(() => {
     mode = "play", seatScene = null, closeRequested = false, buildWorld(e.business, e.location, e.ownerName), VA = null, cam.orbit = false, cam.pitch = PLAY_VIEW.pitch, cam.dist = PLAY_VIEW.dist, cam.yaw = PLAY_VIEW.yaw, curDist = PLAY_VIEW.dist, curPitch = PLAY_VIEW.pitch, player = addPerson(new Person(ownerLook(e))), player.speed = WALK, player.place(0, 2.7, Math.PI), cam.target.set(0, 1, 2.7), curDist = cam.dist, curPitch = cam.pitch;
