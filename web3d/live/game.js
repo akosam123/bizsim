@@ -1778,17 +1778,108 @@ function dailyLine(key, r) {
   let d = dailyOf(key), biz = businessOf(d.business).name, loc = locationOf(d.location).name;
   return `BizSim, ${dayLabel(key)}: ${biz}, ${loc}. Grade ${r.grade}, ${r.bankrupt ? `closed after ${r.months} months` : `valued at ${money(r.valuation)}`}.`;
 }
-function dailyCardHtml() {
+var dailyMode = false, tuneOpen = false, setupView = "home", runsWhy = "", codeNote = "", previewKey = "";
+// The first screen answers one question: what do you want to do now? A
+// returning player almost always wants their run back, so that is the one loud
+// button. Starting fresh is the quieter second. Everything rarer (other runs,
+// deleting, save codes) sits behind a link on its own screen.
+var runLine = (r) => `Month ${r.month + 1} of ${r.maxMonths} \xB7 ${money(r.cash)} in the bank`, placeOf = (r) => `${esc(businessOf(r.business).name)}, ${esc(locationOf(r.location).name)}`;
+function dailyHomeHtml() {
   let d = dailyOf(), done = readDaily()[d.key], live = loadSave(DAILY_SAVE_KEY), going = live?.daily === d.key,
-    biz = businessOf(d.business).name, loc = locationOf(d.location).name,
-    sub = done ? `Your result: grade ${done.grade}, ${done.bankrupt ? "closed early" : money(done.valuation)}. Play again for practice.` : going ? `Month ${live.month + 1} of 6. Pick up where you left it.` : "6 months. Everyone gets the same street and the same luck today.";
-  return `<button class="tile daily" type="button" id="dailyRun">
-    <span class="lbl">Today's city \xB7 ${dayLabel(d.key)}</span>
-    <b>${going ? "Continue: " : ""}${esc(biz)}, ${esc(loc)}</b>
-    <small>${sub}</small>
-  </button>`;
+    sub = done ? `You scored ${done.grade}, ${done.bankrupt ? "closed early" : money(done.valuation)}. Replays are practice.` : going ? `Month ${live.month + 1} of 6. Your run is waiting.` : "Six months. The same street and the same luck for everyone today.";
+  return `<section class="daily-card">
+    <div class="daily-what"><span class="lbl">Today's city \xB7 ${dayLabel(d.key)}</span><b>${placeOf(d)}</b><small>${sub}</small></div>
+    <button class="secondary" type="button" id="dailyRun">${done ? "Practice" : going ? "Continue" : "Play"}</button>
+  </section>`;
 }
-var dailyMode = false;
+function homeHtml() {
+  let runs = savedRuns(), hero = runs[0], note = codeNote;
+  return codeNote = "", `<div class="inner home">
+    <header class="brand"><h1>Biz<em>Sim</em> 3D</h1><p>Open a shop. Keep it alive. See what it is worth.</p></header>
+    ${note ? `<p class="note good">${note}</p>` : ""}
+    <div class="home-main">${hero ? `
+      <section class="hero">
+        <span class="lbl">Pick up where you left off</span>
+        <b>${placeOf(hero.s)}</b>
+        <small>${runLine(hero.s)}</small>
+        <button class="primary" type="button" data-continue="${hero.n}">Continue</button>
+      </section>
+      <button class="secondary" type="button" id="homeNew">Start a new run</button>` : `
+      <section class="hero">
+        <span class="lbl">Your first shop</span>
+        <b>Pick a trade and a street, then run it month by month.</b>
+        <button class="primary" type="button" id="homeNew">Open your first shop</button>
+      </section>`}
+    </div>
+    ${dailyHomeHtml()}
+    <nav class="home-links">${runs.length ? '<button class="linkish" type="button" id="homeRuns">Manage runs</button>' : ""}<button class="linkish" type="button" id="homeCode">Load a save code</button></nav>
+  </div>`;
+}
+function runsViewHtml() {
+  return `<div class="inner home">
+    <header class="sub-top"><button class="linkish" type="button" id="homeBack">‹ Back</button><h2>Your runs</h2>${runsWhy ? `<p class="note good">${runsWhy}</p>` : ""}</header>
+    <div class="runs">${savedRuns().map(({ n, s: r }) => `<div class="run-row">
+      <div class="run-what"><b>${placeOf(r)}</b><small>${runLine(r)}</small></div>
+      <button class="quiet" type="button" data-drop="${n}">Delete</button>
+      <button class="secondary" type="button" data-continue="${n}">Continue</button>
+    </div>`).join("")}</div>
+  </div>`;
+}
+function codeViewHtml() {
+  return `<div class="inner home">
+    <header class="sub-top"><button class="linkish" type="button" id="homeBack">‹ Back</button><h2>Load a save code</h2><p class="note">Paste the code you copied from the pause menu.</p></header>
+    <textarea id="codeText" rows="5" spellcheck="false" autocomplete="off" aria-label="Save code"></textarea>
+    <span class="note" id="codeMsg" role="status"></span>
+    <button class="primary" type="button" id="codeLoad">Load</button>
+  </div>`;
+}
+function renderHome(el) {
+  let hero = savedRuns()[0]?.s;
+  // The shop behind the menu is the one the loud button will take you back to.
+  setupView === "home" && (hero ? rebuildPreview(hero.business, hero.location, hero.ownerName || "") : rebuildPreview());
+  el.innerHTML = setupView === "runs" ? runsViewHtml() : setupView === "code" ? codeViewHtml() : homeHtml(), el.hidden = false;
+  let go = (v) => (setupView = v, runsWhy = "", renderSetup());
+  $2("homeBack")?.addEventListener("click", () => go("home"));
+  $2("homeRuns")?.addEventListener("click", () => go("runs"));
+  $2("homeCode")?.addEventListener("click", () => go("code"));
+  $2("homeNew")?.addEventListener("click", () => {
+    if (!freeSlot()) return setupView = "runs", runsWhy = "Three runs are saved. Delete one to start another.", renderSetup();
+    setupView = "wizard", setupStep = 0, dailyMode = false, tuneOpen = false, renderSetup();
+  });
+  $2("dailyRun")?.addEventListener("click", () => {
+    if (sel.name || loadSave(DAILY_SAVE_KEY)?.daily === todayKey()) return startDaily();
+    setupView = "wizard", dailyMode = true, tuneOpen = false, setupStep = SETUP_STEPS.length - 1, renderSetup();
+  });
+  el.querySelectorAll("[data-continue]").forEach((b) => b.addEventListener("click", () => {
+    let n = Number(b.dataset.continue), st = loadSave(slotKey(n));
+    st && (beginPlay(), startRunWith({ ...st, slot: n }, false));
+  }));
+  // Two clicks, and the second has to come soon after the first.
+  el.querySelectorAll("[data-drop]").forEach((b) => b.addEventListener("click", () => {
+    if (!b.classList.contains("danger")) return b.classList.add("danger"), b.textContent = "Delete for good?", void setTimeout(() => b.isConnected && (b.classList.remove("danger"), b.textContent = "Delete"), 4e3);
+    store.del(slotKey(Number(b.dataset.drop))), runsWhy = "", savedRuns().length ? renderSetup() : go("home");
+  }));
+  $2("codeText")?.focus();
+  $2("codeLoad")?.addEventListener("click", async () => {
+    let msg = $2("codeMsg");
+    msg.classList.remove("bad"), msg.textContent = "Opening…";
+    try {
+      let st = await readCode($2("codeText").value), what = `${businessOf(st.business).name}, ${locationOf(st.location).name}`;
+      if (st.daily) {
+        if (st.daily !== todayKey()) throw new Error(`That was the city for ${dayLabel(st.daily)}. A daily city only runs on its own day.`);
+        store.set(DAILY_SAVE_KEY, JSON.stringify(st)), codeNote = "Loaded today's city. It is waiting on its card below.";
+      } else {
+        let n = freeSlot();
+        if (!n) throw new Error("Three runs are saved. Delete one first.");
+        // Freshly loaded is the run you most want next, so it leads the home screen.
+        store.set(slotKey(n), JSON.stringify({ ...st, slot: n, lastPlayedAt: Date.now() })), codeNote = `Loaded ${esc(what)}.`;
+      }
+      setupView = "home", renderSetup();
+    } catch (err) {
+      msg.textContent = err.message, msg.classList.add("bad");
+    }
+  });
+}
 function startDaily() {
   let d = dailyOf(), live = loadSave(DAILY_SAVE_KEY);
   if (dailyMode = false, live?.daily === d.key) return beginPlay(), startRunWith(live, false);
@@ -7466,6 +7557,10 @@ var SETUP_STEPS = [
 var setupStep = 0;
 function setupCrumbs(sel2) {
   let done = [];
+  if (dailyMode) {
+    let d = dailyOf();
+    return `<div class="wiz-crumbs"><span class="crumb">${esc(businessOf(d.business).name)}</span><span class="crumb">${esc(locationOf(d.location).name)}</span><span class="crumb">6 months</span></div>`;
+  }
   setupStep > 0 && done.push(businessOf(sel2.business).name);
   setupStep > 1 && done.push(locationOf(sel2.location).name);
   setupStep > 2 && done.push(runLengthOf(sel2.length).name);
@@ -7478,34 +7573,35 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     last = setupStep === SETUP_STEPS.length - 1,
     body = "";
   if (step.id === "biz")
-    body = `${runsHtml()}${dailyCardHtml()}<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
+    body = `<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
   else if (step.id === "loc")
     body = `<div class="opts-grid">${LOCATIONS.map((l) => `<button class="tile" type="button" data-loc="${l.id}" aria-pressed="${sel2.location === l.id}"><b>${l.name}</b><small>${esc(l.blurb)}</small><span class="num">${money(l.rent)}/mo rent</span></button>`).join("")}</div>
       ${fitHtml(sel2.business, sel2.location)}`;
   else if (step.id === "len")
     body = `<div class="opts-grid">${RUN_LENGTHS.map((r) => `<button class="tile" type="button" data-len="${r.id}" aria-pressed="${sel2.length === r.id}"><b>${r.name}</b><small>${esc(r.blurb)}</small><span class="num">${r.months} months · ${runHours(r)}</span></button>`).join("")}</div>`;
   else
-    body = `<div class="faces">${presets.map((p, i) => `<button type="button" class="face" data-preset="${i}" aria-pressed="${same(p, sel2.look)}" aria-label="Look ${i + 1}">${portraits2[i] ? `<img src="${portraits2[i]}" alt="">` : ""}</button>`).join("")}</div>
-      <div class="tune">
+    body = `<label class="field"><span class="lbl">Your name</span><input id="ownerName" maxlength="16" value="${esc(sel2.name)}" autocomplete="off" placeholder="Type your name" aria-describedby="nameHint"></label>
+      <span class="note" id="nameHint">It goes on the sign over your door.</span>
+      <span class="lbl look-lbl">Your look</span>
+      <div class="faces">${presets.map((p, i) => `<button type="button" class="face" data-preset="${i}" aria-pressed="${same(p, sel2.look)}" aria-label="Look ${i + 1}">${portraits2[i] ? `<img src="${portraits2[i]}" alt="">` : ""}</button>`).join("")}</div>
+      ${tuneOpen ? `<div class="tune">
         <span class="lbl">Skin</span>${sw("skin", pal.skins, sel2.look.skin, "Skin tone")}
         <span class="lbl">Hair</span><div class="pillrow">${pal.styles.map((h) => `<button type="button" class="chip" data-hair="${h}" aria-pressed="${sel2.look.hair === h}">${HAIR_NAMES[h] ?? h}</button>`).join("")}</div>
         <span class="lbl">Hair color</span>${sw("haircolor", pal.hairs, sel2.look.hairColor, "Hair color")}
         <span class="lbl">Outfit</span>${sw("outfit", pal.outfits, sel2.look.clothes, "Outfit")}
-      </div>
-      ${carriedNow().length ? `<div class="keep"><span class="lbl">You bring with you</span><ul>${carriedNow().map((c2) => `<li>${esc(c2.name)} \u2014 ${esc(c2.blurb.toLowerCase())}</li>`).join("")}</ul></div>` : ""}
-      <label class="field"><span class="lbl">Your name</span><input id="ownerName" maxlength="16" value="${esc(sel2.name)}" autocomplete="off" placeholder="Type your name" aria-describedby="nameHint"></label>
-      <span class="note" id="nameHint">It goes on the sign over your door.</span>
-      ${dailyMode || freeSlot() ? "" : '<span class="note">Three runs are saved. Delete one on the first step to start another.</span>'}`;
+      </div>` : '<button class="linkish" type="button" id="tuneOpen">Adjust skin, hair and outfit</button>'}
+      ${carriedNow().length && !dailyMode ? `<div class="keep"><span class="lbl">You bring with you</span><ul>${carriedNow().map((c2) => `<li>${esc(c2.name)} \u2014 ${esc(c2.blurb.toLowerCase())}</li>`).join("")}</ul></div>` : ""}
+      ${dailyMode || freeSlot() ? "" : '<span class="note">Three runs are saved. Delete one from Manage runs to start another.</span>'}`;
   return `<div class="inner wiz">
     <header class="wiz-top">
       <h1>Biz<em>Sim</em> 3D</h1>
     </header>
-    <div class="wiz-bar" role="progressbar" aria-valuenow="${setupStep + 1}" aria-valuemin="1" aria-valuemax="${SETUP_STEPS.length}" aria-label="Step ${setupStep + 1} of ${SETUP_STEPS.length}">
+    <div class="wiz-bar"${dailyMode ? " hidden" : ""} role="progressbar" aria-valuenow="${setupStep + 1}" aria-valuemin="1" aria-valuemax="${SETUP_STEPS.length}" aria-label="Step ${setupStep + 1} of ${SETUP_STEPS.length}">
       ${SETUP_STEPS.map((_, i) => `<i class="${i < setupStep ? "done" : i === setupStep ? "now" : ""}"></i>`).join("")}
     </div>
     <div class="wiz-body">
       <div class="wiz-head">
-        <span class="lbl">Step ${setupStep + 1} of ${SETUP_STEPS.length}</span>
+        <span class="lbl">${dailyMode ? "Today's city" : `Step ${setupStep + 1} of ${SETUP_STEPS.length}`}</span>
         <h2>${step.title}</h2>
         <p>${step.lead}</p>
       </div>
@@ -7513,7 +7609,7 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
       ${body}
     </div>
     <footer class="wiz-foot">
-      <button class="secondary" type="button" id="wizBack"${setupStep === 0 ? " disabled" : ""}>Back</button>
+      <button class="secondary" type="button" id="wizBack">Back</button>
       ${last ? `<button class="primary" type="button" id="startRun">${dailyMode ? "Open today's city" : "Open the doors"}</button>` : '<button class="primary" type="button" id="wizNext">Next</button>'}
     </footer>
   </div>`;
@@ -7930,21 +8026,6 @@ async function readCode(text) {
   if (st.gameOver) throw new Error("That run is already finished.");
   return st;
 }
-var codeNote = "";
-function runsHtml() {
-  let runs = savedRuns(), note = codeNote;
-  return codeNote = "", `${runs.length ? `<div class="runs"><span class="lbl">Your runs</span>${runs.map(({ n, s: r }) => `<div class="run-row">
-      <div class="run-what"><b>${esc(businessOf(r.business).name)}, ${esc(locationOf(r.location).name)}</b><small>Month ${r.month + 1} of ${r.maxMonths} \xB7 ${money(r.cash)}</small></div>
-      <button class="secondary" type="button" data-drop="${n}">Delete</button>
-      <button class="primary" type="button" data-continue="${n}">Continue</button>
-    </div>`).join("")}${freeSlot() ? "" : '<p class="note">Three runs are saved. Delete one to start another.</p>'}</div>` : ""}
-    <div class="code-in" id="codeIn" hidden>
-      <textarea id="codeText" rows="3" spellcheck="false" autocomplete="off" placeholder="Paste a save code"></textarea>
-      <div class="code-acts"><span class="note" id="codeMsg"></span><button class="secondary" type="button" id="codeLoad">Load</button></div>
-    </div>
-    ${note ? `<p class="note good">${note}</p>` : '<button class="linkish" type="button" id="codeOpen">Have a save code?</button>'}`;
-}
-
 function loadSave(key = SAVE_KEY) {
   let raw = store.get(key);
   if (!raw) return null;
@@ -9132,7 +9213,7 @@ function sf() {
   return !touchy && (K.mode === "free" || K.mode === "lock" && lockBlocked);
 }
 function resetSetupStep() {
-  setupStep = 0, dailyMode = false;
+  setupStep = 0, dailyMode = false, setupView = "home";
 }
 function beginPlay() {
   if (!cA() || lockBlocked || document.pointerLockElement === canvas2) return;
@@ -9590,18 +9671,22 @@ function renderPortraits() {
 function showSetup() {
   mode = "setup", closing = false, busy = null, pending = null, cam.focus = null, cam.orbit = true, cam.pitch = 0.3, cam.dist = 9.5, cam.target.set(1.2, 1.7, 2.4), exitPointerLock();
   for (let id of ["hud", "tasks", "help", "prompt", "slate", "minimap", "crosshair", "lockHint"]) $2(id).hidden = true;
-  closeMap(), view === "first" && (view = "third", resize()), rebuildPreview(), renderSetup();
+  closeMap(), view === "first" && (view = "third", resize()), previewKey = "", setupView = "home", setupStep = 0, dailyMode = false, renderSetup();
 }
-function rebuildPreview() {
-  buildWorld(sel.business, sel.location, sel.name || ""), player = null, placePreviewOwner(), world.setTime(0.3), world.setSeason(3);
+function rebuildPreview(biz = sel.business, loc = sel.location, name = sel.name || "") {
+  let key = `${biz}|${loc}|${name}`;
+  if (key === previewKey && world) return;
+  previewKey = key, buildWorld(biz, loc, name), player = null, placePreviewOwner(), world.setTime(0.3), world.setSeason(3);
   for (let i = 0; i < 8; i++) spawnPed(true);
 }
 function placePreviewOwner() {
   VA && removePerson(VA), VA = addPerson(new Person(sel.look)), VA.place(1.6, 2.5, 0.35);
 }
 function renderSetup() {
-  renderPortraits();
   let el = $2("setup");
+  if (setupView !== "wizard") return renderHome(el);
+  let dd = dailyMode && dailyOf();
+  renderPortraits(), dd ? rebuildPreview(dd.business, dd.location, sel.name || "") : rebuildPreview();
   el.innerHTML = setupHtml(sel, !!loadSave(), portraits, PRESET_LOOKS, { skins: SKINS, hairs: HAIRS, outfits: OUTFITS, styles: STYLES }), el.hidden = false;
   let persist = () => store.set(PREF_KEY, JSON.stringify(sel)), rerender = (rebuild) => {
     persist(), rebuild && rebuildPreview(), renderSetup();
@@ -9632,17 +9717,15 @@ function renderSetup() {
   let step = (to) => {
     setupStep = Math.max(0, Math.min(SETUP_STEPS.length - 1, to)), renderSetup();
   };
-  $2("wizBack")?.addEventListener("click", () => (dailyMode = false, step(setupStep - 1)));
-  $2("dailyRun")?.addEventListener("click", () => {
-    if (sel.name || loadSave(DAILY_SAVE_KEY)?.daily === todayKey()) return startDaily();
-    dailyMode = true, step(SETUP_STEPS.length - 1);
-  });
+  $2("wizBack")?.addEventListener("click", () => dailyMode || setupStep === 0 ? (setupView = "home", dailyMode = false, setupStep = 0, renderSetup()) : step(setupStep - 1));
   $2("wizNext")?.addEventListener("click", () => step(setupStep + 1));
+  $2("tuneOpen")?.addEventListener("click", () => (tuneOpen = true, renderSetup()));
   let nameIn = $2("ownerName"), startBtn = $2("startRun"), check = () => {
     if (!nameIn || !startBtn) return;
     let ok = nameIn.value.trim().length > 0;
     startBtn.disabled = !ok || !dailyMode && !freeSlot(), $2("nameHint").hidden = ok;
   };
+  nameIn && !nameIn.value && nameIn.focus();
   check(), nameIn?.addEventListener("input", check), nameIn?.addEventListener("change", () => {
     sel.name = nameIn.value.trim(), persist(), world?.setShopName(shopNameFor(sel.business, sel.name));
   }), startBtn?.addEventListener("click", () => {
@@ -9663,36 +9746,6 @@ function renderSetup() {
       touch: matchMedia("(pointer: coarse)").matches
     });
     beginPlay(), startRunWith({ ...applyCarry(freshState(sel.business, sel.location, sel.name, avatar, sel.length)), runId, slot }, true);
-  });
-  el.querySelectorAll("[data-continue]").forEach((b) => b.addEventListener("click", () => {
-    let n = Number(b.dataset.continue), s = loadSave(slotKey(n));
-    s && (beginPlay(), startRunWith({ ...s, slot: n }, false));
-  }));
-  // Two clicks, and the second has to come soon after the first.
-  el.querySelectorAll("[data-drop]").forEach((b) => b.addEventListener("click", () => {
-    if (!b.classList.contains("danger")) return b.classList.add("danger"), b.textContent = "Delete for good?", void setTimeout(() => b.isConnected && (b.classList.remove("danger"), b.textContent = "Delete"), 4e3);
-    store.del(slotKey(Number(b.dataset.drop))), renderSetup();
-  }));
-  $2("codeOpen")?.addEventListener("click", () => {
-    $2("codeIn").hidden = false, $2("codeOpen").hidden = true, $2("codeText").focus();
-  });
-  $2("codeLoad")?.addEventListener("click", async () => {
-    let msg = $2("codeMsg");
-    msg.classList.remove("bad"), msg.textContent = "Opening\u2026";
-    try {
-      let st = await readCode($2("codeText").value), what = `${businessOf(st.business).name}, ${locationOf(st.location).name}`;
-      if (st.daily) {
-        if (st.daily !== todayKey()) throw new Error(`That was the city for ${dayLabel(st.daily)}. A daily city only runs on its own day.`);
-        store.set(DAILY_SAVE_KEY, JSON.stringify(st)), codeNote = `Loaded today's city. Continue it from the card below.`;
-      } else {
-        let n = freeSlot();
-        if (!n) throw new Error("Three runs are saved. Delete one first.");
-        store.set(slotKey(n), JSON.stringify({ ...st, slot: n })), codeNote = `Loaded ${esc(what)}, month ${st.month + 1}. It is in Your runs.`;
-      }
-      renderSetup();
-    } catch (err) {
-      msg.textContent = err.message, msg.classList.add("bad");
-    }
   });
 }
 function startRunWith(e, t) {
