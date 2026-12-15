@@ -306,8 +306,6 @@ tr.hushed > td { opacity: 0; }
 .linkish { justify-self: start; text-align: left; background: none; border: 0; padding: 2px 0; margin: 0 0 10px; color: var(--muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .linkish:hover { color: var(--text); }
 .code-in { display: grid; gap: 6px; margin-bottom: 10px; }
-.code-in textarea, #pauseCodeText { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, Menlo, monospace; background: var(--ink-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r); padding: 8px; resize: vertical; word-break: break-all; }
-#pauseCodeText { width: min(420px, 80vw); }
 .code-acts { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .note.bad { color: #e08e82; }
 .note.good { color: var(--accent); margin: 0 0 10px; }
@@ -379,6 +377,16 @@ tr.hushed > td { opacity: 0; }
 .choice-detail .facts { color: var(--muted); font-size: 12.5px; }
 .choice-detail .fit { background: rgba(0, 0, 0, 0.15); }
 .look-lbl { margin-top: 8px; }
+.acct-card { border-color: var(--line); }
+.acct-form { display: grid; gap: 12px; }
+.acct-form .field input { width: 100%; box-sizing: border-box; }
+.acct-form .note:empty { display: none; }
+.acct-form .linkish { justify-self: start; }
+.acct-who { color: var(--muted); font-size: 12.5px; }
+.pause-acct { display: grid; gap: 10px; width: min(340px, 80vw); text-align: left; }
+.pause-acct .note { margin: 0; }
+.pause-acct > .secondary { justify-self: center; }
+.pause-acct > .note { text-align: center; }
 #setup .home { min-height: 100%; align-content: center; }
 .owners { display: flex; flex-wrap: wrap; gap: 8px; }
 .owner { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-radius: 999px; background: var(--ink-2); border: 1px solid var(--line); font-size: 13.5px; }
@@ -595,7 +603,7 @@ tr.hushed > td { opacity: 0; }
 
   <button id="prompt" type="button" hidden></button>
   <div id="toasts" aria-live="polite"></div>
-  <div id="paused" hidden><div class="p-card"><span class="lbl">Paused</span><p>The month is holding where you left it.</p><button class="primary" type="button" id="pauseGo">Back to it</button><button class="secondary" type="button" id="pauseCode">Copy save code</button><textarea id="pauseCodeText" rows="4" readonly hidden aria-label="Save code"></textarea><span class="note">Press <kbd>P</kbd> or <kbd>Esc</kbd></span></div></div>
+  <div id="paused" hidden><div class="p-card"><span class="lbl">Paused</span><p>The month is holding where you left it.</p><button class="primary" type="button" id="pauseGo">Back to it</button><div id="pauseAcct" class="pause-acct" hidden></div><span class="note">Press <kbd>P</kbd> or <kbd>Esc</kbd></span></div></div>
   <div id="slate" hidden role="status"></div>
 
   <section id="dialog" hidden aria-live="polite"></section>

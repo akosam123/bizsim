@@ -1772,17 +1772,19 @@ function recordDaily(s, score) {
   all[s.daily] = r;
   let keys = Object.keys(all).sort();
   for (let k of keys.slice(0, Math.max(0, keys.length - 60))) delete all[k];
-  return store.set(DAILY_RESULTS_KEY, JSON.stringify(all)), { ...r, first: true };
+  return store.set(DAILY_RESULTS_KEY, JSON.stringify(all)), me() && syncProgress().catch(() => {
+  }), { ...r, first: true };
 }
 function dailyLine(key, r) {
   let d = dailyOf(key), biz = businessOf(d.business).name, loc = locationOf(d.location).name;
   return `BizSim, ${dayLabel(key)}: ${biz}, ${loc}. Grade ${r.grade}, ${r.bankrupt ? `closed after ${r.months} months` : `valued at ${money(r.valuation)}`}.`;
 }
-var dailyMode = false, tuneOpen = false, setupView = "home", runsWhy = "", codeNote = "", previewKey = "";
+var dailyMode = false, tuneOpen = false, setupView = "home", runsWhy = "", homeNote = "", acctSignup = true, previewKey = "";
 // The first screen answers one question: what do you want to do now? A
 // returning player almost always wants their run back, so that is the one loud
 // button. Starting fresh is the quieter second. Everything rarer (other runs,
-// deleting, save codes) sits behind a link on its own screen.
+// deleting) sits behind a link on its own screen. A player without an account
+// is asked, once, plainly, to make one so the run is still there next time.
 var runLine = (r) => `Month ${r.month + 1} of ${r.maxMonths} \xB7 ${money(r.cash)} in the bank`, placeOf = (r) => `${esc(businessOf(r.business).name)}, ${esc(locationOf(r.location).name)}`;
 function dailyHomeHtml() {
   let d = dailyOf(), done = readDaily()[d.key], live = loadSave(DAILY_SAVE_KEY), going = live?.daily === d.key,
@@ -1792,9 +1794,17 @@ function dailyHomeHtml() {
     <button class="secondary" type="button" id="dailyRun">${done ? "Practice" : going ? "Continue" : "Play"}</button>
   </section>`;
 }
+function accountHomeHtml() {
+  if (!CLOUD) return "";
+  let u = me();
+  return u ? "" : `<section class="daily-card acct-card">
+    <div class="daily-what"><span class="lbl">Keep your progress</span><b>Save your runs to an account</b><small>Sign in on any device and pick up where you left off.</small></div>
+    <button class="secondary" type="button" id="acctOpen">Create account</button>
+  </section>`;
+}
 function homeHtml() {
-  let runs = savedRuns(), hero = runs[0], note = codeNote;
-  return codeNote = "", `<div class="inner home">
+  let runs = savedRuns(), hero = runs[0], note = homeNote || accountNote, u = me();
+  return homeNote = accountNote = "", `<div class="inner home">
     <header class="brand"><h1>Biz<em>Sim</em> 3D</h1><p>Open a shop. Keep it alive. See what it is worth.</p></header>
     ${note ? `<p class="note good">${note}</p>` : ""}
     <div class="home-main">${hero ? `
@@ -1811,39 +1821,57 @@ function homeHtml() {
         <button class="primary" type="button" id="homeNew">Open your first shop</button>
       </section>`}
     </div>
+    ${accountHomeHtml()}
     ${dailyHomeHtml()}
-    <nav class="home-links">${runs.length ? '<button class="linkish" type="button" id="homeRuns">Manage runs</button>' : ""}<button class="linkish" type="button" id="homeCode">Load a save code</button></nav>
+    <nav class="home-links">${runs.length + cloudRuns.length ? '<button class="linkish" type="button" id="homeRuns">Manage runs</button>' : ""}${CLOUD && !u ? '<button class="linkish" type="button" id="acctSignIn">Sign in</button>' : ""}${u ? `<span class="acct-who">Saving to ${esc(u.email)}</span><button class="linkish" type="button" id="acctOut">Sign out</button>` : ""}</nav>
   </div>`;
 }
 function runsViewHtml() {
+  let row = (r, attrs) => `<div class="run-row">
+      <div class="run-what"><b>${placeOf(r)}</b><small>${runLine(r)}</small></div>
+      <button class="quiet" type="button" ${attrs.drop}>Delete</button>
+      <button class="secondary" type="button" ${attrs.go}>Continue</button>
+    </div>`;
   return `<div class="inner home">
     <header class="sub-top"><button class="linkish" type="button" id="homeBack">‹ Back</button><h2>Your runs</h2>${runsWhy ? `<p class="note good">${runsWhy}</p>` : ""}</header>
-    <div class="runs">${savedRuns().map(({ n, s: r }) => `<div class="run-row">
-      <div class="run-what"><b>${placeOf(r)}</b><small>${runLine(r)}</small></div>
-      <button class="quiet" type="button" data-drop="${n}">Delete</button>
-      <button class="secondary" type="button" data-continue="${n}">Continue</button>
-    </div>`).join("")}</div>
+    <div class="runs">${savedRuns().map(({ n, s: r }) => row(r, { drop: `data-drop="${n}"`, go: `data-continue="${n}"` })).join("")}${cloudRuns.map((r, i) => row(r, { drop: `data-cdrop="${i}"`, go: `data-cgo="${i}"` })).join("")}</div>
   </div>`;
 }
-function codeViewHtml() {
+function accountViewHtml() {
   return `<div class="inner home">
-    <header class="sub-top"><button class="linkish" type="button" id="homeBack">‹ Back</button><h2>Load a save code</h2><p class="note">Paste the code you copied from the pause menu.</p></header>
-    <textarea id="codeText" rows="5" spellcheck="false" autocomplete="off" aria-label="Save code"></textarea>
-    <span class="note" id="codeMsg" role="status"></span>
-    <button class="primary" type="button" id="codeLoad">Load</button>
+    <header class="sub-top"><button class="linkish" type="button" id="homeBack">‹ Back</button><h2>${acctSignup ? "Create your account" : "Sign in"}</h2><p class="note">${acctSignup ? "Your runs save to it. Sign in on any device to pick them up." : "Your runs come back with you."}</p></header>
+    ${accountFormHtml(acctSignup)}
   </div>`;
+}
+var joinedNote = (got) => got.failed ? "Signed in. Your runs will copy to your account once the connection is back." : got.added ? `Signed in. ${got.added === 1 ? "The run on this device is" : `The ${got.added} runs on this device are`} now in your account.` : "Signed in. Your runs save to your account.";
+// Room for a run from the account: a free slot, or one holding a run the
+// account already has safely.
+function slotForCloudRun() {
+  let n = freeSlot();
+  if (n) return n;
+  let u = me(), dirty = readList(DIRTY_KEY), safe = savedRuns().filter(({ s: r }) => r.cloudUser === u?.id && !dirty.includes(r.runId));
+  return safe.length ? safe[safe.length - 1].n : 0;
 }
 function renderHome(el) {
   let hero = savedRuns()[0]?.s;
   // The shop behind the menu is the one the loud button will take you back to.
   setupView === "home" && (hero ? rebuildPreview(hero.business, hero.location, hero.ownerName || "") : rebuildPreview());
-  el.innerHTML = setupView === "runs" ? runsViewHtml() : setupView === "code" ? codeViewHtml() : homeHtml(), el.hidden = false;
+  el.innerHTML = setupView === "runs" ? runsViewHtml() : setupView === "account" ? accountViewHtml() : homeHtml(), el.hidden = false;
   let go = (v) => (setupView = v, runsWhy = "", renderSetup());
+  // Coming back signed in: catch this device up with the account, then redraw.
+  // Once per page load, so a device that is offline does not keep retrying.
+  let redraw = () => mode === "setup" && setupView === "home" && renderSetup();
+  me() && !autoSynced && (autoSynced = true, syncAccount().then(redraw, redraw));
   $2("homeBack")?.addEventListener("click", () => go("home"));
   $2("homeRuns")?.addEventListener("click", () => go("runs"));
-  $2("homeCode")?.addEventListener("click", () => go("code"));
+  $2("acctOpen")?.addEventListener("click", () => (acctSignup = true, go("account")));
+  $2("acctSignIn")?.addEventListener("click", () => (acctSignup = false, go("account")));
+  $2("acctOut")?.addEventListener("click", async (ev) => {
+    ev.currentTarget.disabled = true, await signOut(), homeNote = "Signed out. Your runs are waiting in your account.", go("home");
+  });
+  setupView === "account" && wireAccountForm(el, acctSignup, (got) => (homeNote = joinedNote(got), go("home")), () => (acctSignup = !acctSignup, renderSetup()));
   $2("homeNew")?.addEventListener("click", () => {
-    if (!freeSlot()) return setupView = "runs", runsWhy = "Three runs are saved. Delete one to start another.", renderSetup();
+    if (!freeSlot() || runCount() >= SLOTS) return setupView = "runs", runsWhy = "Three runs are saved. Delete one to start another.", renderSetup();
     setupView = "wizard", setupStep = 0, dailyMode = false, tuneOpen = false, wizPicked = {}, renderSetup();
   });
   $2("dailyRun")?.addEventListener("click", () => {
@@ -1854,31 +1882,26 @@ function renderHome(el) {
     let n = Number(b.dataset.continue), st = loadSave(slotKey(n));
     st && (beginPlay(), startRunWith({ ...st, slot: n }, false));
   }));
-  // Two clicks, and the second has to come soon after the first.
-  el.querySelectorAll("[data-drop]").forEach((b) => b.addEventListener("click", () => {
-    if (!b.classList.contains("danger")) return b.classList.add("danger"), b.textContent = "Delete for good?", void setTimeout(() => b.isConnected && (b.classList.remove("danger"), b.textContent = "Delete"), 4e3);
-    store.del(slotKey(Number(b.dataset.drop))), runsWhy = "", savedRuns().length ? renderSetup() : go("home");
+  el.querySelectorAll("[data-cgo]").forEach((b) => b.addEventListener("click", () => {
+    let st = cloudRuns[Number(b.dataset.cgo)], n = slotForCloudRun();
+    if (!st) return;
+    if (!n) return runsWhy = "This device is still copying a run to your account. Try again in a moment.", renderSetup();
+    let out = loadSave(slotKey(n));
+    cloudRuns = cloudRuns.filter((r) => r !== st), out && (cloudRuns = [...cloudRuns, out]);
+    store.set(slotKey(n), JSON.stringify({ ...st, slot: n })), beginPlay(), startRunWith({ ...st, slot: n }, false);
   }));
-  $2("codeText")?.focus();
-  $2("codeLoad")?.addEventListener("click", async () => {
-    let msg = $2("codeMsg");
-    msg.classList.remove("bad"), msg.textContent = "Opening…";
-    try {
-      let st = await readCode($2("codeText").value), what = `${businessOf(st.business).name}, ${locationOf(st.location).name}`;
-      if (st.daily) {
-        if (st.daily !== todayKey()) throw new Error(`That was the city for ${dayLabel(st.daily)}. A daily city only runs on its own day.`);
-        store.set(DAILY_SAVE_KEY, JSON.stringify(st)), codeNote = "Loaded today's city. It is waiting on its card below.";
-      } else {
-        let n = freeSlot();
-        if (!n) throw new Error("Three runs are saved. Delete one first.");
-        // Freshly loaded is the run you most want next, so it leads the home screen.
-        store.set(slotKey(n), JSON.stringify({ ...st, slot: n, lastPlayedAt: Date.now() })), codeNote = `Loaded ${esc(what)}.`;
-      }
-      setupView = "home", renderSetup();
-    } catch (err) {
-      msg.textContent = err.message, msg.classList.add("bad");
-    }
-  });
+  // Two clicks, and the second has to come soon after the first.
+  let twice = (b) => b.classList.contains("danger") ? true : (b.classList.add("danger"), b.textContent = "Delete for good?", setTimeout(() => b.isConnected && (b.classList.remove("danger"), b.textContent = "Delete"), 4e3), false);
+  el.querySelectorAll("[data-drop]").forEach((b) => b.addEventListener("click", () => {
+    if (!twice(b)) return;
+    let n = Number(b.dataset.drop), st = loadSave(slotKey(n));
+    store.del(slotKey(n)), forgetRun(st), runsWhy = "", runCount() ? renderSetup() : go("home");
+  }));
+  el.querySelectorAll("[data-cdrop]").forEach((b) => b.addEventListener("click", () => {
+    if (!twice(b)) return;
+    let st = cloudRuns[Number(b.dataset.cdrop)];
+    cloudRuns = cloudRuns.filter((r) => r !== st), forgetRun(st), runsWhy = "", runCount() ? renderSetup() : go("home");
+  }));
 }
 function startDaily() {
   let d = dailyOf(), live = loadSave(DAILY_SAVE_KEY);
@@ -7749,7 +7772,8 @@ function readLedger() {
 // Bankruptcy still counts as a finished run, but it carries nothing.
 function recordRun(grade, bankrupt) {
   let led = readLedger(), best = bankrupt ? led.best : GRADE_ORDER.indexOf(grade) > GRADE_ORDER.indexOf(led.best ?? "") ? grade : led.best;
-  return led = { best: best ?? led.best, runs: led.runs + 1 }, store.set(LEDGER_KEY, JSON.stringify(led)), led;
+  return led = { best: best ?? led.best, runs: led.runs + 1 }, store.set(LEDGER_KEY, JSON.stringify(led)), me() && syncProgress().catch(() => {
+  }), led;
 }
 var carriedNow = (led = readLedger()) => led.best ? CARRY.filter((c2) => GRADE_ORDER.indexOf(c2.grade) <= GRADE_ORDER.indexOf(led.best)) : [];
 var $2 = $, SAVE_KEY = "bizsim3d.save.v1", DAILY_SAVE_KEY = "bizsim3d.save.daily", DAILY_RESULTS_KEY = "bizsim3d.daily.v1", PREF_KEY = "bizsim3d.setup.v2", GFX_KEY = "bizsim3d.gfx", WALK = 2.2, RUN = 4.8;
@@ -7970,9 +7994,10 @@ function track(event, data) {
 }
 function save() {
   if (!state || state.gameOver) return;
-  state.lastPlayedAt = Date.now();
+  let u = state.daily ? null : me();
+  state.lastPlayedAt = state.savedAt = Date.now(), u && (state.cloudUser = u.id);
   if (store.set(saveKeyFor(state), JSON.stringify(state))) {
-    saveBroken && (saveBroken = false, toast("Saving again. Your run is safe.", "good"));
+    saveBroken && (saveBroken = false, toast("Saving again. Your run is safe.", "good")), u && state.runId && queuePush(state.runId);
     return;
   }
   // Almost always a full quota. The month log is the fattest thing in the save
@@ -8002,23 +8027,9 @@ function freeSlot() {
   for (let n = 1; n <= SLOTS; n++) if (!loadSave(slotKey(n))) return n;
   return 0;
 }
-// ---- save codes: your run as text, to carry to another browser or device ----
-function b64url(u8) {
-  let bin = "";
-  for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-function unb64url(str) {
-  return Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), (c2) => c2.charCodeAt(0));
-}
-var squeeze = async (u8, how) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(how)).arrayBuffer());
-async function saveCode(st) {
-  let bytes = new TextEncoder().encode(JSON.stringify({ ...st, log: st.log.slice(-40) }));
-  return typeof CompressionStream == "function" ? `BZS1.${b64url(await squeeze(bytes, new CompressionStream("gzip")))}` : `BZS0.${b64url(bytes)}`;
-}
-// A code can come from anyone, and a save's text ends up on screen. Quotes and
-// angle brackets are swapped for look-alikes, so nothing in a code can become
-// markup. No real run contains either, and the prose reads the same.
+// A run loaded from an account ends up on screen. Quotes and angle brackets are
+// swapped for look-alikes, so nothing stored there can become markup. No real
+// run contains either, and the prose reads the same.
 function defang(v, depth = 0) {
   if (depth > 12) return null;
   if (typeof v == "string") return v.slice(0, 2e3).replace(/"/g, "\u201D").replace(/</g, "\u2039").replace(/>/g, "\u203A");
@@ -8030,21 +8041,231 @@ function defang(v, depth = 0) {
   }
   return typeof v == "number" && !isFinite(v) ? 0 : v;
 }
-async function readCode(text) {
-  let t = (text || "").replace(/\s+/g, ""), m = /^BZS([01])\.([A-Za-z0-9_-]+)$/.exec(t), st;
-  if (!t) throw new Error("Paste the code first.");
-  if (t.length > 4e5) throw new Error("That is far too long to be a save code.");
-  if (!m) throw new Error("That does not look like a BizSim save code.");
-  if (m[1] === "1" && typeof DecompressionStream != "function") throw new Error("This browser cannot open save codes. Try a newer one.");
+// ---- accounts: runs saved to an account, there whenever you sign in ----
+// Sign-in and storage are Supabase (its auth, plus two tables that row level
+// security keeps private to each player), spoken to with plain fetch so the page
+// needs no library. Runs still save on this device first, so play never waits on
+// the network; a signed-in player's runs are then copied to the account, and a
+// run whose copy has not landed yet stays queued until it does. With no project
+// configured, every account control stays hidden.
+var CLOUD = (() => {
   try {
-    let bytes = unb64url(m[2]);
-    m[1] === "1" && (bytes = await squeeze(bytes, new DecompressionStream("gzip"))), st = defang(JSON.parse(new TextDecoder().decode(bytes)));
+    let url = String(window.BIZSIM_SUPABASE_URL ?? "").replace(/\/$/, ""), key = String(window.BIZSIM_SUPABASE_KEY ?? "");
+    return url && key ? { url, key } : null;
   } catch {
-    throw new Error("The code is incomplete or damaged. Copy all of it and try again.");
+    return null;
   }
-  if (!st || !businessOf(st.business) || !locationOf(st.location) || !Array.isArray(st.history) || !Array.isArray(st.roster) || !Array.isArray(st.log) || typeof st.cash != "number") throw new Error("The code opened, but there is no run inside it.");
-  if (st.gameOver) throw new Error("That run is already finished.");
-  return st;
+})(), AUTH_KEY = "bizsim3d.auth", DIRTY_KEY = "bizsim3d.cloud.dirty", GONE_KEY = "bizsim3d.cloud.gone";
+// cloudRuns: runs in the account that are not on this device (no free slot for them).
+var cloudRuns = [], accountNote = "", syncing = null, autoSynced = false, pushTimer = 0;
+function session() {
+  try {
+    let a = JSON.parse(store.get(AUTH_KEY) || "null");
+    return a?.access_token && a.user?.id ? a : null;
+  } catch {
+    return null;
+  }
+}
+var me = () => CLOUD ? session()?.user ?? null : null;
+var readList = (k) => {
+  try {
+    let v = JSON.parse(store.get(k) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}, addTo = (k, id) => store.set(k, JSON.stringify([...new Set([...readList(k), id])].slice(-40))), dropFrom = (k, id) => store.set(k, JSON.stringify(readList(k).filter((x) => x !== id)));
+function authError(body, status) {
+  let m = String(body?.msg || body?.error_description || body?.message || body?.error || ""), code = String(body?.code || body?.error_code || "");
+  if (/already (registered|exists)/i.test(m) || code === "user_already_exists") return "That email already has an account. Sign in instead.";
+  if (/invalid login|invalid_credentials|invalid_grant/i.test(m + " " + code)) return "That email and password do not match.";
+  if (/not confirmed/i.test(m)) return "Confirm your email first, then sign in.";
+  if (/email/i.test(m) && /invalid/i.test(m)) return "That email does not look right.";
+  if (/password/i.test(m)) return m.replace(/\.?$/, ".");
+  if (status === 429) return "Too many tries. Wait a minute, then try again.";
+  return m ? m.slice(0, 140) : "Something went wrong. Try again.";
+}
+async function authCall(path, body) {
+  let res;
+  try {
+    res = await fetch(`${CLOUD.url}/auth/v1/${path}`, { method: "POST", headers: { apikey: CLOUD.key, "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error("Could not reach the server. Check your connection.");
+  }
+  let out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(authError(out, res.status));
+  return out;
+}
+function keepSession(a) {
+  let kept = {
+    access_token: a.access_token,
+    refresh_token: a.refresh_token,
+    expires_at: a.expires_at ?? Math.floor(Date.now() / 1e3) + (a.expires_in ?? 3600),
+    user: { id: a.user.id, email: a.user.email }
+  };
+  return store.set(AUTH_KEY, JSON.stringify(kept)), kept;
+}
+async function signUp(email, password) {
+  let out = await authCall("signup", { email, password });
+  // A project that still asks people to confirm their email sends no session back.
+  if (!out.access_token) throw new Error("Check your inbox to confirm your email, then sign in.");
+  return keepSession(out);
+}
+var signIn = async (email, password) => keepSession(await authCall("token?grant_type=password", { email, password }));
+async function freshToken() {
+  let a = session();
+  if (!a) return null;
+  if (a.expires_at - 60 > Date.now() / 1e3) return a.access_token;
+  try {
+    return keepSession(await authCall("token?grant_type=refresh_token", { refresh_token: a.refresh_token })).access_token;
+  } catch (err) {
+    // Refused means the sign-in is over. Unreachable means try again later.
+    /reach the server/.test(err.message) || forgetAccount("You were signed out. Sign in again to keep saving to your account.");
+    return null;
+  }
+}
+async function rest(path, init = {}) {
+  let token = await freshToken();
+  if (!token) throw new Error("Not signed in.");
+  let res = await fetch(`${CLOUD.url}/rest/v1/${path}`, { ...init, headers: { apikey: CLOUD.key, authorization: `Bearer ${token}`, "content-type": "application/json", ...init.headers } });
+  if (!res.ok) throw new Error(`The save server answered ${res.status}.`);
+  return res.status === 204 ? null : res.json().catch(() => null);
+}
+function validRun(st) {
+  return !!st && !!businessOf(st.business) && !!locationOf(st.location) && Array.isArray(st.history) && Array.isArray(st.roster) && Array.isArray(st.log) && typeof st.cash == "number" && !st.gameOver;
+}
+var savedTime = (st) => st.savedAt ?? st.lastPlayedAt ?? 0;
+async function pushRun(st, keepalive = false) {
+  let row = { user_id: me().id, run_id: st.runId, data: { ...st, log: st.log.slice(-80) }, updated_at: new Date(savedTime(st) || Date.now()).toISOString() };
+  await rest("saved_runs?on_conflict=user_id,run_id", { method: "POST", keepalive, headers: { prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(row) });
+}
+// Every slot's run, by run id. Saves from before run ids existed get one now.
+function localByRun() {
+  let m = new Map();
+  for (let n = 1; n <= SLOTS; n++) {
+    let st = loadSave(slotKey(n));
+    if (!st) continue;
+    st.runId || (st.runId = newRunId(), store.set(slotKey(n), JSON.stringify(st)));
+    m.set(st.runId, { n, s: st });
+  }
+  return m;
+}
+async function pushDirty(keepalive = false) {
+  let u = me();
+  if (!u) return;
+  for (let id of readList(GONE_KEY)) await rest(`saved_runs?run_id=eq.${encodeURIComponent(id)}`, { method: "DELETE", keepalive }), dropFrom(GONE_KEY, id);
+  let local = localByRun();
+  for (let id of readList(DIRTY_KEY)) {
+    let hit = local.get(id);
+    hit && hit.s.cloudUser === u.id && await pushRun(hit.s, keepalive), dropFrom(DIRTY_KEY, id);
+  }
+}
+function queuePush(id) {
+  addTo(DIRTY_KEY, id), clearTimeout(pushTimer), pushTimer = setTimeout(() => pushDirty().catch(() => {
+  }), 2500);
+}
+// A run that ends or is deleted leaves the account too. Queued, so it still
+// happens if the network is down right now.
+function forgetRun(st) {
+  st?.cloudUser && st.runId && (addTo(GONE_KEY, st.runId), dropFrom(DIRTY_KEY, st.runId), me() && pushDirty().catch(() => {
+  }));
+}
+function dropSave(st) {
+  store.del(saveKeyFor(st)), st?.daily || forgetRun(st);
+}
+// Bring this device and the account into agreement: the newer copy of each run
+// wins, runs only in the account fill free slots, runs this device made before
+// signing in join the account, and the account's runs that were deleted on
+// another device disappear here too.
+function syncAccount() {
+  let u = me();
+  return u ? syncing ??= (async () => {
+    try {
+      await pushDirty();
+      let rows = await rest("saved_runs?select=run_id,data") || [], local = localByRun(), seen = new Set(), added = 0, extra = [];
+      for (let r of rows) {
+        let st = defang(r.data);
+        if (!validRun(st)) continue;
+        st = { ...st, runId: r.run_id, cloudUser: u.id }, seen.add(r.run_id);
+        let hit = local.get(r.run_id), n;
+        if (hit) savedTime(st) > savedTime(hit.s) ? store.set(slotKey(hit.n), JSON.stringify({ ...st, slot: hit.n })) : savedTime(st) < savedTime(hit.s) && queuePush(r.run_id);
+        else (n = freeSlot()) ? store.set(slotKey(n), JSON.stringify({ ...st, slot: n })) : extra.push(st);
+      }
+      for (let [id, { n, s: st }] of local) {
+        if (seen.has(id)) continue;
+        if (st.cloudUser === u.id) {
+          store.del(slotKey(n));
+          continue;
+        }
+        if (st.cloudUser) continue;
+        st.cloudUser = u.id, store.set(slotKey(n), JSON.stringify(st)), await pushRun(st), added++;
+      }
+      return cloudRuns = extra.sort((a, b) => savedTime(b) - savedTime(a)), await syncProgress(), { added };
+    } finally {
+      syncing = null;
+    }
+  })() : Promise.resolve({ added: 0 });
+}
+// The career ledger and today's-city results follow the account as well.
+async function syncProgress() {
+  let u = me();
+  if (!u) return;
+  let row = (await rest("player_progress?select=ledger,daily") || [])[0], remote = row ? defang(row) : {}, led = readLedger(), rl = remote.ledger || {};
+  let best = [led.best, rl.best].filter((g) => GRADE_ORDER.includes(g)).sort((a, b) => GRADE_ORDER.indexOf(b) - GRADE_ORDER.indexOf(a))[0] ?? null;
+  let ledger = { best, runs: Math.max(led.runs, Number(rl.runs) || 0) }, daily = { ...readDaily(), ...remote.daily && typeof remote.daily == "object" ? remote.daily : {} };
+  let keys = Object.keys(daily).sort();
+  for (let k of keys.slice(0, Math.max(0, keys.length - 60))) delete daily[k];
+  store.set(LEDGER_KEY, JSON.stringify(ledger)), store.set(DAILY_RESULTS_KEY, JSON.stringify(daily));
+  await rest("player_progress?on_conflict=user_id", { method: "POST", headers: { prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ user_id: u.id, ledger, daily, updated_at: (/* @__PURE__ */ new Date()).toISOString() }) });
+}
+// Signing out takes the account's runs off this device; they are in the
+// account. Anything not yet copied there stays, so nothing is ever lost.
+function forgetAccount(why = "") {
+  let u = session()?.user;
+  if (store.del(AUTH_KEY), cloudRuns = [], autoSynced = false, accountNote = why, !u || why) return;
+  let dirty = readList(DIRTY_KEY);
+  for (let n = 1; n <= SLOTS; n++) {
+    let st = loadSave(slotKey(n));
+    st?.cloudUser === u.id && !dirty.includes(st.runId) && store.del(slotKey(n));
+  }
+}
+async function signOut() {
+  await pushDirty().catch(() => {
+  });
+  let a = session();
+  a && fetch(`${CLOUD.url}/auth/v1/logout`, { method: "POST", headers: { apikey: CLOUD.key, authorization: `Bearer ${a.access_token}` } }).catch(() => {
+  }), forgetAccount();
+}
+document.addEventListener("visibilitychange", () => {
+  document.hidden && me() && (readList(DIRTY_KEY).length || readList(GONE_KEY).length) && (clearTimeout(pushTimer), pushDirty(true).catch(() => {
+  }));
+});
+// Every run counts toward the three, wherever it lives.
+var runCount = () => savedRuns().length + cloudRuns.length;
+var accountFormHtml = (signup) => `<form class="acct-form" id="acctForm" novalidate>
+    <label class="field"><span class="lbl">Email</span><input id="acctEmail" type="email" autocomplete="email" inputmode="email" spellcheck="false" maxlength="120" required></label>
+    <label class="field"><span class="lbl">Password</span><input id="acctPw" type="password" autocomplete="${signup ? "new-password" : "current-password"}" maxlength="72" required${signup ? ' placeholder="At least 6 characters"' : ""}></label>
+    <span class="note" id="acctMsg" role="status"></span>
+    <button class="primary" type="submit" id="acctGo">${signup ? "Create account" : "Sign in"}</button>
+    <button class="linkish" type="button" id="acctSwitch">${signup ? "I already have an account" : "New here? Create an account"}</button>
+  </form>`;
+// One form, used on the home screen and in the pause menu.
+function wireAccountForm(root, signup, done, swap) {
+  let form = root.querySelector("#acctForm"), msg = root.querySelector("#acctMsg"), go = root.querySelector("#acctGo"), email = root.querySelector("#acctEmail");
+  email.focus(), root.querySelector("#acctSwitch").addEventListener("click", swap), form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    let e = email.value.trim().toLowerCase(), pw = root.querySelector("#acctPw").value, label = go.textContent;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return msg.textContent = "Enter your email.", void msg.classList.add("bad");
+    if (pw.length < 6) return msg.textContent = signup ? "Use at least 6 characters for the password." : "Enter your password.", void msg.classList.add("bad");
+    msg.classList.remove("bad"), msg.textContent = "", go.disabled = true, go.textContent = signup ? "Creating your account…" : "Signing in…";
+    try {
+      await (signup ? signUp(e, pw) : signIn(e, pw)), accountNote = "";
+      let got = await syncAccount().catch(() => ({ added: 0, failed: true }));
+      autoSynced = true, done(got);
+    } catch (err) {
+      msg.textContent = err.message, msg.classList.add("bad"), go.disabled = false, go.textContent = label;
+    }
+  });
 }
 function loadSave(key = SAVE_KEY) {
   let raw = store.get(key);
@@ -8422,9 +8643,24 @@ function startMonth(fresh) {
 function progress() {
   return !state || !state.currentCards.length ? 0 : state.completedCards.length / state.currentCards.length;
 }
+// The pause menu says where the run is kept, and offers the account in place.
+function paintPauseAccount(form = false, signup = true) {
+  let box = $2("pauseAcct"), u = me();
+  if (!box) return;
+  box.hidden = !CLOUD || !!state?.daily;
+  if (box.hidden) return;
+  if (u) return void (box.innerHTML = `<span class="note">Saving to your account, ${esc(u.email)}.</span>`);
+  if (!form) {
+    box.innerHTML = '<button class="secondary" type="button" id="pauseAcctGo">Save this run to an account</button>';
+    return void $2("pauseAcctGo").addEventListener("click", () => paintPauseAccount(true, true));
+  }
+  box.innerHTML = accountFormHtml(signup), wireAccountForm(box, signup, (got) => {
+    save(), box.innerHTML = `<span class="note good">${got.failed ? "Signed in. This run copies to your account once the connection is back." : `Done. This run saves to ${esc(me().email)}.`}</span>`;
+  }, () => paintPauseAccount(true, !signup));
+}
 function setPaused(on) {
   if (mode !== "play" || !state) return;
-  paused = !!on, $2("paused").hidden = !paused, paused && ($2("pauseCode").textContent = "Copy save code", $2("pauseCodeText").hidden = true), paused && exitPointerLock(), paused || (lastFrameAt = performance.now()), keys.clear(), lastHeldKind = "", paintClock(), save();
+  paused = !!on, $2("paused").hidden = !paused, paused && paintPauseAccount(), paused && exitPointerLock(), paused || (lastFrameAt = performance.now()), keys.clear(), lastHeldKind = "", paintClock(), save();
 }
 function venueName(v) {
   return { street: "Street", inside: "Shop floor", back: "Back room", office: "Office" }[v ?? "inside"];
@@ -8570,7 +8806,7 @@ function closeMonth() {
       bankrupt: !!state.bankrupt, playMs: playedMs(state)
     });
     for (let npc of cast.values()) npc.cards.length && (npc.cards = [], releaseNpc(npc));
-    refreshTasks(), state.gameOver ? store.del(saveKeyFor(state)) : save(), fade.classList.remove("on"), tod = 1, world.setTime(1), refreshHud(state);
+    refreshTasks(), state.gameOver ? dropSave(state) : save(), fade.classList.remove("on"), tod = 1, world.setTime(1), refreshHud(state);
     let next = state.gameOver ? "the results" : `${monthName(state.month + 1)}`;
     let panel = openPanel(`${monthName(outcome.record.month)} closes`, recapHtml(outcome, story, next), void 0, { noClose: true });
     countUp($2("recapBig"), outcome.record.profit, 1100, signed);
@@ -8603,7 +8839,7 @@ function showEnd() {
   el.innerHTML = endHtml(state, score, led, gained, daily), el.hidden = false;
   for (let id of ["hud", "tasks", "minimap", "crosshair"]) $2(id).hidden = true;
   $2("endAgain").addEventListener("click", () => {
-    el.hidden = true, store.del(saveKeyFor(state)), state = null, showSetup();
+    el.hidden = true, dropSave(state), state = null, showSetup();
   });
   $2("endCopy")?.addEventListener("click", (ev) => {
     // Some browsers refuse the clipboard. Then the line is selected for you instead.
@@ -8615,7 +8851,7 @@ function showEnd() {
   // city already has its own button on the first screen.
   $2("endReplay")?.addEventListener("click", () => {
     let s = state, again = { ...applyCarry(freshState(s.business, s.location, s.ownerName, s.avatar, s.runLength, s.seed)), runId: newRunId(), slot: s.slot ?? 1 };
-    el.hidden = true, store.del(saveKeyFor(s)), state = null, beginPlay(), startRunWith(again, true);
+    el.hidden = true, dropSave(s), state = null, beginPlay(), startRunWith(again, true);
   });
 }
 var talkPartner = null;
@@ -9780,7 +10016,7 @@ function startRunWith(e, t) {
   minted && (e = { ...e, runId: newRunId() }), runId = e.runId;
   // Write a freshly minted id out now. Left to the next autosave, a player who
   // resumes and closes straight away would come back as a second run.
-  state = e, o && (e.gameOver ? store.del(saveKeyFor(e)) : save()), (minted || seeded) && !o && !e.gameOver && save(), $2("setup").hidden = true;
+  state = e, o && (e.gameOver ? dropSave(e) : save()), (minted || seeded) && !o && !e.gameOver && save(), $2("setup").hidden = true;
   let A = $2("fade");
   $2("fadeText").textContent = t ? "Opening day" : "Back to work", A.classList.add("on"), setTimeout(() => {
     mode = "play", seatScene = null, closeRequested = false, buildWorld(e.business, e.location, e.ownerName), VA = null, cam.orbit = false, cam.pitch = PLAY_VIEW.pitch, cam.dist = PLAY_VIEW.dist, cam.yaw = PLAY_VIEW.yaw, curDist = PLAY_VIEW.dist, curPitch = PLAY_VIEW.pitch, player = addPerson(new Person(ownerLook(e))), player.speed = WALK, player.place(0, 2.7, Math.PI), cam.target.set(0, 1, 2.7), curDist = cam.dist, curPitch = cam.pitch;
@@ -10374,11 +10610,6 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   t === "g" && !dialogOpen && !closing && !traveling && (e.preventDefault(), e.stopPropagation(), growPanelState.open && panelOpen ? closePanel() : !panelOpen && openGrowPanel());
-}, true), $2("btnPause")?.addEventListener("click", () => setPaused(!paused)), $2("pauseGo")?.addEventListener("click", () => setPaused(false)), $2("pauseCode")?.addEventListener("click", async (ev) => {
-  if (!state) return;
-  let b = ev.currentTarget, box = $2("pauseCodeText"), code = await saveCode(state),
-    show = () => (box.value = code, box.hidden = false, box.focus(), box.select(), b.textContent = "Selected. Copy it now.");
-  navigator.clipboard ? navigator.clipboard.writeText(code).then(() => (box.hidden = true, b.textContent = "Copied. Paste it on the other device."), show) : show();
-}), $2("btnGrow")?.addEventListener("click", () => openGrowPanel()), $2("valueCell")?.addEventListener("click", () => openGrowPanel()), $2("btnTutorial")?.addEventListener("click", () => {
+}, true), $2("btnPause")?.addEventListener("click", () => setPaused(!paused)), $2("pauseGo")?.addEventListener("click", () => setPaused(false)), $2("btnGrow")?.addEventListener("click", () => openGrowPanel()), $2("valueCell")?.addEventListener("click", () => openGrowPanel()), $2("btnTutorial")?.addEventListener("click", () => {
   $2("help").hidden = true, $2("btnHelp").setAttribute("aria-expanded", "false"), An();
 });
