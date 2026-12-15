@@ -1,0 +1,39 @@
+# Deploys the BizSim server (accounts, leaderboard and the AI mentor) on Render.
+# Render dashboard: New > Blueprint > pick this repo. It will ask you for ANTHROPIC_API_KEY.
+# Paste the key ONLY into Render's page, never into this file or into git.
+services:
+  - type: web
+    name: bizsim-mentor
+    runtime: node
+    plan: free
+    branch: web3d-next          # the branch Render deploys from
+    buildCommand: echo "nothing to build"
+    startCommand: node server/index.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION       # the server runs a .ts file directly, which needs Node 22.18 or newer
+        value: "24"
+      - key: ANTHROPIC_API_KEY  # you type this in on Render's page
+        sync: false
+      - key: ALLOWED_ORIGIN     # only your game's website may call the server
+        value: https://akosam123.github.io
+      - key: MENTOR_DAILY_CAP   # most mentor answers per day, across all players
+        value: "300"
+      - key: TELEMETRY_TOKEN    # add your own secret, then read /telemetry/summary?t=<it>
+        sync: false
+      # Playtest events are written to a file, and this plan's filesystem is wiped
+      # on every deploy AND every time the free instance spins back up, so the
+      # numbers never accumulate. Two ways out:
+      #   1. Keep the free plan and back the file up yourself before each deploy:
+      #      curl -o backup.jsonl "https://<your-service>.onrender.com/telemetry/raw?t=<TELEMETRY_TOKEN>"
+      #   2. Move to a paid instance and give it a real disk. Render only allows
+      #      disks on paid plans, so change `plan: free` above first, then
+      #      uncomment BOTH the env var and the disk block below.
+      # - key: TELEMETRY_DIR
+      #   value: /var/data
+      # Accounts and the leaderboard stay off: they trust the client for scores
+      # and cannot send email yet. Set ENABLE_ACCOUNTS=1 only when that is fixed.
+  #  disk:                     # uncomment with TELEMETRY_DIR above, on a paid plan
+  #    name: telemetry
+  #    mountPath: /var/data
+  #    sizeGB: 1
