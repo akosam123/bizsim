@@ -7478,7 +7478,7 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     last = setupStep === SETUP_STEPS.length - 1,
     body = "";
   if (step.id === "biz")
-    body = `${dailyCardHtml()}<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
+    body = `${runsHtml()}${dailyCardHtml()}<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
   else if (step.id === "loc")
     body = `<div class="opts-grid">${LOCATIONS.map((l) => `<button class="tile" type="button" data-loc="${l.id}" aria-pressed="${sel2.location === l.id}"><b>${l.name}</b><small>${esc(l.blurb)}</small><span class="num">${money(l.rent)}/mo rent</span></button>`).join("")}</div>
       ${fitHtml(sel2.business, sel2.location)}`;
@@ -7494,11 +7494,11 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
       </div>
       ${carriedNow().length ? `<div class="keep"><span class="lbl">You bring with you</span><ul>${carriedNow().map((c2) => `<li>${esc(c2.name)} \u2014 ${esc(c2.blurb.toLowerCase())}</li>`).join("")}</ul></div>` : ""}
       <label class="field"><span class="lbl">Your name</span><input id="ownerName" maxlength="16" value="${esc(sel2.name)}" autocomplete="off" placeholder="Type your name" aria-describedby="nameHint"></label>
-      <span class="note" id="nameHint">It goes on the sign over your door.</span>`;
+      <span class="note" id="nameHint">It goes on the sign over your door.</span>
+      ${dailyMode || freeSlot() ? "" : '<span class="note">Three runs are saved. Delete one on the first step to start another.</span>'}`;
   return `<div class="inner wiz">
     <header class="wiz-top">
       <h1>Biz<em>Sim</em> 3D</h1>
-      ${hasSave && setupStep === 0 ? '<button class="ghost" type="button" id="continueRun">Continue your run</button>' : ""}
     </header>
     <div class="wiz-bar" role="progressbar" aria-valuenow="${setupStep + 1}" aria-valuemin="1" aria-valuemax="${SETUP_STEPS.length}" aria-label="Step ${setupStep + 1} of ${SETUP_STEPS.length}">
       ${SETUP_STEPS.map((_, i) => `<i class="${i < setupStep ? "done" : i === setupStep ? "now" : ""}"></i>`).join("")}
@@ -7871,7 +7871,80 @@ function save() {
     14e3
   ));
 }
-var saveKeyFor = (s) => s?.daily ? DAILY_SAVE_KEY : SAVE_KEY;
+// Three slots. Slot 1 keeps the original key, so every save made before slots
+// existed simply turns up as your first run.
+var SLOTS = 3, slotKey = (n) => n > 1 ? `${SAVE_KEY}.s${n}` : SAVE_KEY, saveKeyFor = (s) => s?.daily ? DAILY_SAVE_KEY : slotKey(s?.slot ?? 1);
+function savedRuns() {
+  let out = [];
+  for (let n = 1; n <= SLOTS; n++) {
+    let s = loadSave(slotKey(n));
+    s && out.push({ n, s });
+  }
+  return out.sort((a, b) => (b.s.lastPlayedAt ?? 0) - (a.s.lastPlayedAt ?? 0));
+}
+function freeSlot() {
+  for (let n = 1; n <= SLOTS; n++) if (!loadSave(slotKey(n))) return n;
+  return 0;
+}
+// ---- save codes: your run as text, to carry to another browser or device ----
+function b64url(u8) {
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function unb64url(str) {
+  return Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), (c2) => c2.charCodeAt(0));
+}
+var squeeze = async (u8, how) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(how)).arrayBuffer());
+async function saveCode(st) {
+  let bytes = new TextEncoder().encode(JSON.stringify({ ...st, log: st.log.slice(-40) }));
+  return typeof CompressionStream == "function" ? `BZS1.${b64url(await squeeze(bytes, new CompressionStream("gzip")))}` : `BZS0.${b64url(bytes)}`;
+}
+// A code can come from anyone, and a save's text ends up on screen. Quotes and
+// angle brackets are swapped for look-alikes, so nothing in a code can become
+// markup. No real run contains either, and the prose reads the same.
+function defang(v, depth = 0) {
+  if (depth > 12) return null;
+  if (typeof v == "string") return v.slice(0, 2e3).replace(/"/g, "\u201D").replace(/</g, "\u2039").replace(/>/g, "\u203A");
+  if (Array.isArray(v)) return v.slice(0, 600).map((x) => defang(x, depth + 1));
+  if (v && typeof v == "object") {
+    let o = {};
+    for (let k of Object.keys(v)) k === "__proto__" || k === "constructor" || k === "prototype" || (o[defang(k, depth + 1)] = defang(v[k], depth + 1));
+    return o;
+  }
+  return typeof v == "number" && !isFinite(v) ? 0 : v;
+}
+async function readCode(text) {
+  let t = (text || "").replace(/\s+/g, ""), m = /^BZS([01])\.([A-Za-z0-9_-]+)$/.exec(t), st;
+  if (!t) throw new Error("Paste the code first.");
+  if (t.length > 4e5) throw new Error("That is far too long to be a save code.");
+  if (!m) throw new Error("That does not look like a BizSim save code.");
+  if (m[1] === "1" && typeof DecompressionStream != "function") throw new Error("This browser cannot open save codes. Try a newer one.");
+  try {
+    let bytes = unb64url(m[2]);
+    m[1] === "1" && (bytes = await squeeze(bytes, new DecompressionStream("gzip"))), st = defang(JSON.parse(new TextDecoder().decode(bytes)));
+  } catch {
+    throw new Error("The code is incomplete or damaged. Copy all of it and try again.");
+  }
+  if (!st || !businessOf(st.business) || !locationOf(st.location) || !Array.isArray(st.history) || !Array.isArray(st.roster) || !Array.isArray(st.log) || typeof st.cash != "number") throw new Error("The code opened, but there is no run inside it.");
+  if (st.gameOver) throw new Error("That run is already finished.");
+  return st;
+}
+var codeNote = "";
+function runsHtml() {
+  let runs = savedRuns(), note = codeNote;
+  return codeNote = "", `${runs.length ? `<div class="runs"><span class="lbl">Your runs</span>${runs.map(({ n, s: r }) => `<div class="run-row">
+      <div class="run-what"><b>${esc(businessOf(r.business).name)}, ${esc(locationOf(r.location).name)}</b><small>Month ${r.month + 1} of ${r.maxMonths} \xB7 ${money(r.cash)}</small></div>
+      <button class="secondary" type="button" data-drop="${n}">Delete</button>
+      <button class="primary" type="button" data-continue="${n}">Continue</button>
+    </div>`).join("")}${freeSlot() ? "" : '<p class="note">Three runs are saved. Delete one to start another.</p>'}</div>` : ""}
+    <div class="code-in" id="codeIn" hidden>
+      <textarea id="codeText" rows="3" spellcheck="false" autocomplete="off" placeholder="Paste a save code"></textarea>
+      <div class="code-acts"><span class="note" id="codeMsg"></span><button class="secondary" type="button" id="codeLoad">Load</button></div>
+    </div>
+    ${note ? `<p class="note good">${note}</p>` : '<button class="linkish" type="button" id="codeOpen">Have a save code?</button>'}`;
+}
+
 function loadSave(key = SAVE_KEY) {
   let raw = store.get(key);
   if (!raw) return null;
@@ -8250,7 +8323,7 @@ function progress() {
 }
 function setPaused(on) {
   if (mode !== "play" || !state) return;
-  paused = !!on, $2("paused").hidden = !paused, paused && exitPointerLock(), paused || (lastFrameAt = performance.now()), keys.clear(), lastHeldKind = "", paintClock(), save();
+  paused = !!on, $2("paused").hidden = !paused, paused && ($2("pauseCode").textContent = "Copy save code", $2("pauseCodeText").hidden = true), paused && exitPointerLock(), paused || (lastFrameAt = performance.now()), keys.clear(), lastHeldKind = "", paintClock(), save();
 }
 function venueName(v) {
   return { street: "Street", inside: "Shop floor", back: "Back room", office: "Office" }[v ?? "inside"];
@@ -8440,7 +8513,7 @@ function showEnd() {
   // Same city, same luck, a second go at it. Only for your own runs: today's
   // city already has its own button on the first screen.
   $2("endReplay")?.addEventListener("click", () => {
-    let s = state, again = { ...applyCarry(freshState(s.business, s.location, s.ownerName, s.avatar, s.runLength, s.seed)), runId: newRunId() };
+    let s = state, again = { ...applyCarry(freshState(s.business, s.location, s.ownerName, s.avatar, s.runLength, s.seed)), runId: newRunId(), slot: s.slot ?? 1 };
     el.hidden = true, store.del(saveKeyFor(s)), state = null, beginPlay(), startRunWith(again, true);
   });
 }
@@ -9101,7 +9174,7 @@ document.addEventListener("pointerlockchange", () => {
 }), canvas2.addEventListener("pointerleave", () => K.over = false), document.addEventListener("pointerlockerror", lockFailed);
 var keys = /* @__PURE__ */ new Set();
 window.addEventListener("keydown", (e) => {
-  if (e.target?.tagName === "INPUT") return;
+  if (e.target?.tagName === "INPUT" || e.target?.tagName === "TEXTAREA") return;
   let t = e.key.toLowerCase();
   if (t === "tab" && mode === "play" && cA() && !lockBlocked && !panelOpen && !mapOpen && !closing && !traveling) {
     e.preventDefault(), document.pointerLockElement ? exitPointerLock() : (K.auto = true, beginPlay()), updateLockHint();
@@ -9568,7 +9641,7 @@ function renderSetup() {
   let nameIn = $2("ownerName"), startBtn = $2("startRun"), check = () => {
     if (!nameIn || !startBtn) return;
     let ok = nameIn.value.trim().length > 0;
-    startBtn.disabled = !ok, $2("nameHint").hidden = ok;
+    startBtn.disabled = !ok || !dailyMode && !freeSlot(), $2("nameHint").hidden = ok;
   };
   check(), nameIn?.addEventListener("input", check), nameIn?.addEventListener("change", () => {
     sel.name = nameIn.value.trim(), persist(), world?.setShopName(shopNameFor(sel.business, sel.name));
@@ -9578,6 +9651,8 @@ function renderSetup() {
       return;
     }
     if (persist(), dailyMode) return startDaily();
+    let slot = freeSlot();
+    if (!slot) return;
     let avatar = { skin: 0, hair: 0, hairColor: 0, look: { ...sel.look } };
     runId = newRunId();
     let len = runLengthOf(sel.length);
@@ -9587,10 +9662,37 @@ function renderSetup() {
       w: window.innerWidth, h: window.innerHeight,
       touch: matchMedia("(pointer: coarse)").matches
     });
-    beginPlay(), startRunWith({ ...applyCarry(freshState(sel.business, sel.location, sel.name, avatar, sel.length)), runId }, true);
-  }), $2("continueRun")?.addEventListener("click", () => {
-    let s = loadSave();
-    s && (beginPlay(), startRunWith(s, false));
+    beginPlay(), startRunWith({ ...applyCarry(freshState(sel.business, sel.location, sel.name, avatar, sel.length)), runId, slot }, true);
+  });
+  el.querySelectorAll("[data-continue]").forEach((b) => b.addEventListener("click", () => {
+    let n = Number(b.dataset.continue), s = loadSave(slotKey(n));
+    s && (beginPlay(), startRunWith({ ...s, slot: n }, false));
+  }));
+  // Two clicks, and the second has to come soon after the first.
+  el.querySelectorAll("[data-drop]").forEach((b) => b.addEventListener("click", () => {
+    if (!b.classList.contains("danger")) return b.classList.add("danger"), b.textContent = "Delete for good?", void setTimeout(() => b.isConnected && (b.classList.remove("danger"), b.textContent = "Delete"), 4e3);
+    store.del(slotKey(Number(b.dataset.drop))), renderSetup();
+  }));
+  $2("codeOpen")?.addEventListener("click", () => {
+    $2("codeIn").hidden = false, $2("codeOpen").hidden = true, $2("codeText").focus();
+  });
+  $2("codeLoad")?.addEventListener("click", async () => {
+    let msg = $2("codeMsg");
+    msg.classList.remove("bad"), msg.textContent = "Opening\u2026";
+    try {
+      let st = await readCode($2("codeText").value), what = `${businessOf(st.business).name}, ${locationOf(st.location).name}`;
+      if (st.daily) {
+        if (st.daily !== todayKey()) throw new Error(`That was the city for ${dayLabel(st.daily)}. A daily city only runs on its own day.`);
+        store.set(DAILY_SAVE_KEY, JSON.stringify(st)), codeNote = `Loaded today's city. Continue it from the card below.`;
+      } else {
+        let n = freeSlot();
+        if (!n) throw new Error("Three runs are saved. Delete one first.");
+        store.set(slotKey(n), JSON.stringify({ ...st, slot: n })), codeNote = `Loaded ${esc(what)}, month ${st.month + 1}. It is in Your runs.`;
+      }
+      renderSetup();
+    } catch (err) {
+      msg.textContent = err.message, msg.classList.add("bad");
+    }
   });
 }
 function startRunWith(e, t) {
@@ -10192,13 +10294,18 @@ function Sf() {
   return An(), true;
 }
 window.addEventListener("keydown", (e) => {
-  if (e.target?.tagName === "INPUT" || mode !== "play") return;
+  if (e.target?.tagName === "INPUT" || e.target?.tagName === "TEXTAREA" || mode !== "play") return;
   let t = e.key.toLowerCase(), o = F.on ? Bt[F.i] : null;
   if (o && (o.welcome || o.final) && (t === " " || t === "enter")) {
     e.preventDefault(), e.stopPropagation(), tutorialStep();
     return;
   }
   t === "g" && !dialogOpen && !closing && !traveling && (e.preventDefault(), e.stopPropagation(), growPanelState.open && panelOpen ? closePanel() : !panelOpen && openGrowPanel());
-}, true), $2("btnPause")?.addEventListener("click", () => setPaused(!paused)), $2("pauseGo")?.addEventListener("click", () => setPaused(false)), $2("btnGrow")?.addEventListener("click", () => openGrowPanel()), $2("valueCell")?.addEventListener("click", () => openGrowPanel()), $2("btnTutorial")?.addEventListener("click", () => {
+}, true), $2("btnPause")?.addEventListener("click", () => setPaused(!paused)), $2("pauseGo")?.addEventListener("click", () => setPaused(false)), $2("pauseCode")?.addEventListener("click", async (ev) => {
+  if (!state) return;
+  let b = ev.currentTarget, box = $2("pauseCodeText"), code = await saveCode(state),
+    show = () => (box.value = code, box.hidden = false, box.focus(), box.select(), b.textContent = "Selected. Copy it now.");
+  navigator.clipboard ? navigator.clipboard.writeText(code).then(() => (box.hidden = true, b.textContent = "Copied. Paste it on the other device."), show) : show();
+}), $2("btnGrow")?.addEventListener("click", () => openGrowPanel()), $2("valueCell")?.addEventListener("click", () => openGrowPanel()), $2("btnTutorial")?.addEventListener("click", () => {
   $2("help").hidden = true, $2("btnHelp").setAttribute("aria-expanded", "false"), An();
 });

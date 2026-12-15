@@ -297,6 +297,20 @@ tr.hushed > td { opacity: 0; }
 .tile b { font-family: var(--f-display); font-size: 15px; font-weight: 700; }
 .tile small { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .tile .num { font-size: 12px; color: var(--text); }
+.runs { display: grid; gap: 6px; margin-bottom: 12px; }
+.run-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ink-2); border: 1px solid var(--line); border-radius: var(--r); }
+.run-what { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.run-what b { font-family: var(--f-display); font-size: 14.5px; }
+.run-what small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.run-row button { flex: none; padding: 6px 12px; font-size: 13px; }
+.linkish { background: none; border: 0; padding: 2px 0; margin: 0 0 10px; color: var(--muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.linkish:hover { color: var(--text); }
+.code-in { display: grid; gap: 6px; margin-bottom: 10px; }
+.code-in textarea, #pauseCodeText { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, Menlo, monospace; background: var(--ink-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r); padding: 8px; resize: vertical; word-break: break-all; }
+#pauseCodeText { width: min(420px, 80vw); }
+.code-acts { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.note.bad { color: #e08e82; }
+.note.good { color: var(--accent); margin: 0 0 10px; }
 .tile.daily { width: 100%; margin-bottom: 10px; border-color: rgba(242, 182, 50, 0.45); background: rgba(242, 182, 50, 0.06); }
 .tile.daily .lbl { color: var(--accent); }
 .owners { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -536,7 +550,7 @@ tr.hushed > td { opacity: 0; }
 
   <button id="prompt" type="button" hidden></button>
   <div id="toasts" aria-live="polite"></div>
-  <div id="paused" hidden><div class="p-card"><span class="lbl">Paused</span><p>The month is holding where you left it.</p><button class="primary" type="button" id="pauseGo">Back to it</button><span class="note">Press <kbd>P</kbd> or <kbd>Esc</kbd></span></div></div>
+  <div id="paused" hidden><div class="p-card"><span class="lbl">Paused</span><p>The month is holding where you left it.</p><button class="primary" type="button" id="pauseGo">Back to it</button><button class="secondary" type="button" id="pauseCode">Copy save code</button><textarea id="pauseCodeText" rows="4" readonly hidden aria-label="Save code"></textarea><span class="note">Press <kbd>P</kbd> or <kbd>Esc</kbd></span></div></div>
   <div id="slate" hidden role="status"></div>
 
   <section id="dialog" hidden aria-live="polite"></section>
