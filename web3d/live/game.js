@@ -1844,7 +1844,7 @@ function renderHome(el) {
   $2("homeCode")?.addEventListener("click", () => go("code"));
   $2("homeNew")?.addEventListener("click", () => {
     if (!freeSlot()) return setupView = "runs", runsWhy = "Three runs are saved. Delete one to start another.", renderSetup();
-    setupView = "wizard", setupStep = 0, dailyMode = false, tuneOpen = false, renderSetup();
+    setupView = "wizard", setupStep = 0, dailyMode = false, tuneOpen = false, wizPicked = {}, renderSetup();
   });
   $2("dailyRun")?.addEventListener("click", () => {
     if (sel.name || loadSave(DAILY_SAVE_KEY)?.daily === todayKey()) return startDaily();
@@ -7566,6 +7566,23 @@ function setupCrumbs(sel2) {
   setupStep > 2 && done.push(runLengthOf(sel2.length).name);
   return done.length ? `<div class="wiz-crumbs">${done.map((d) => `<span class="crumb">${esc(d)}</span>`).join("")}</div>` : "";
 }
+// A single choice reads as a list: one line per option, a radio mark, and only
+// the option you picked opens up to show its detail. Nothing is picked for you,
+// so the first move on every step is obvious.
+var wizPicked = {}, firstSentence = (t) => t.split(/(?<=\.)\s/)[0], restSentences = (t) => t.split(/(?<=\.)\s/).slice(1).join(" ");
+function choiceList(attr, items, cur, picked) {
+  return `<div class="choices" role="radiogroup">${items.map((it) => {
+    let on = picked && cur === it.id;
+    return `<div class="choice-wrap${on ? " on" : ""}">
+      <button class="choice" type="button" role="radio" aria-checked="${on}" data-${attr}="${it.id}">
+        ${it.icon ? `<span class="choice-icon" aria-hidden="true">${it.icon}</span>` : ""}
+        <span class="choice-main"><b>${esc(it.name)}</b><small>${esc(it.line)}</small></span>
+        <span class="choice-tick" aria-hidden="true"></span>
+      </button>
+      ${on && it.more ? `<div class="choice-detail${it.icon ? " indent" : ""}">${it.more}</div>` : ""}
+    </div>`;
+  }).join("")}</div>`;
+}
 function setupHtml(sel2, hasSave, portraits2, presets, pal) {
   let same = (a, b) => a.skin === b.skin && a.hair === b.hair && a.hairColor === b.hairColor && a.clothes === b.clothes,
     sw = (attr, colors, cur, label) => `<div class="swatches" role="group" aria-label="${label}">${colors.map((c2) => `<button type="button" class="sw" data-${attr}="${c2}" style="--c:${c2}" aria-pressed="${c2 === cur}" aria-label="${label} ${c2}"></button>`).join("")}</div>`,
@@ -7573,12 +7590,18 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     last = setupStep === SETUP_STEPS.length - 1,
     body = "";
   if (step.id === "biz")
-    body = `<div class="opts-grid">${BUSINESSES.map((b) => `<button class="tile" type="button" data-biz="${b.id}" aria-pressed="${sel2.business === b.id}"><b>${b.name}</b><small>${esc(b.tagline)}</small><span class="num">~$${(b.baseTicket * localTicketMult(b, locationOf(sel2.location))).toFixed(2)} a sale</span></button>`).join("")}</div>`;
+    body = choiceList("biz", BUSINESSES.map((b) => ({
+      id: b.id, icon: b.emoji, name: b.name, line: firstSentence(b.tagline),
+      more: `${restSentences(b.tagline) ? `<p>${esc(restSentences(b.tagline))}</p>` : ""}<p class="facts">About $${b.baseTicket.toFixed(2)} a sale \xB7 ${Math.round(b.cogsRate * 100)}% of each sale buys stock</p>`
+    })), sel2.business, wizPicked.biz);
   else if (step.id === "loc")
-    body = `<div class="opts-grid">${LOCATIONS.map((l) => `<button class="tile" type="button" data-loc="${l.id}" aria-pressed="${sel2.location === l.id}"><b>${l.name}</b><small>${esc(l.blurb)}</small><span class="num">${money(l.rent)}/mo rent</span></button>`).join("")}</div>
-      ${fitHtml(sel2.business, sel2.location)}`;
+    body = choiceList("loc", LOCATIONS.map((l) => ({
+      id: l.id, name: l.name, line: restSentences(l.blurb) || l.blurb, more: fitHtml(sel2.business, l.id)
+    })), sel2.location, wizPicked.loc);
   else if (step.id === "len")
-    body = `<div class="opts-grid">${RUN_LENGTHS.map((r) => `<button class="tile" type="button" data-len="${r.id}" aria-pressed="${sel2.length === r.id}"><b>${r.name}</b><small>${esc(r.blurb)}</small><span class="num">${r.months} months · ${runHours(r)}</span></button>`).join("")}</div>`;
+    body = choiceList("len", RUN_LENGTHS.map((r) => ({
+      id: r.id, name: r.name, line: `${r.months} months \xB7 ${runHours(r)}`, more: `<p>${esc(r.blurb)}</p>`
+    })), sel2.length, wizPicked.len);
   else
     body = `<label class="field"><span class="lbl">Your name</span><input id="ownerName" maxlength="16" value="${esc(sel2.name)}" autocomplete="off" placeholder="Type your name" aria-describedby="nameHint"></label>
       <span class="note" id="nameHint">It goes on the sign over your door.</span>
@@ -7596,9 +7619,6 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     <header class="wiz-top">
       <h1>Biz<em>Sim</em> 3D</h1>
     </header>
-    <div class="wiz-bar"${dailyMode ? " hidden" : ""} role="progressbar" aria-valuenow="${setupStep + 1}" aria-valuemin="1" aria-valuemax="${SETUP_STEPS.length}" aria-label="Step ${setupStep + 1} of ${SETUP_STEPS.length}">
-      ${SETUP_STEPS.map((_, i) => `<i class="${i < setupStep ? "done" : i === setupStep ? "now" : ""}"></i>`).join("")}
-    </div>
     <div class="wiz-body">
       <div class="wiz-head">
         <span class="lbl">${dailyMode ? "Today's city" : `Step ${setupStep + 1} of ${SETUP_STEPS.length}`}</span>
@@ -7610,7 +7630,7 @@ function setupHtml(sel2, hasSave, portraits2, presets, pal) {
     </div>
     <footer class="wiz-foot">
       <button class="secondary" type="button" id="wizBack">Back</button>
-      ${last ? `<button class="primary" type="button" id="startRun">${dailyMode ? "Open today's city" : "Open the doors"}</button>` : '<button class="primary" type="button" id="wizNext">Next</button>'}
+      ${last ? `<button class="primary" type="button" id="startRun">${dailyMode ? "Open today's city" : "Open the doors"}</button>` : `<button class="primary" type="button" id="wizNext"${wizPicked[step.id] ? "" : " disabled"}>Next</button>`}
     </footer>
   </div>`;
 }
@@ -9686,7 +9706,7 @@ function renderSetup() {
   let el = $2("setup");
   if (setupView !== "wizard") return renderHome(el);
   let dd = dailyMode && dailyOf();
-  renderPortraits(), dd ? rebuildPreview(dd.business, dd.location, sel.name || "") : rebuildPreview();
+  renderPortraits(), dd ? rebuildPreview(dd.business, dd.location, sel.name || "") : wizPicked.biz && rebuildPreview();
   el.innerHTML = setupHtml(sel, !!loadSave(), portraits, PRESET_LOOKS, { skins: SKINS, hairs: HAIRS, outfits: OUTFITS, styles: STYLES }), el.hidden = false;
   let persist = () => store.set(PREF_KEY, JSON.stringify(sel)), rerender = (rebuild) => {
     persist(), rebuild && rebuildPreview(), renderSetup();
@@ -9694,11 +9714,11 @@ function renderSetup() {
     persist(), placePreviewOwner(), renderSetup();
   };
   el.querySelectorAll("[data-biz]").forEach((b) => b.addEventListener("click", () => {
-    sel.business = b.dataset.biz, rerender(true);
+    sel.business = b.dataset.biz, wizPicked.biz = true, rerender(true);
   })), el.querySelectorAll("[data-loc]").forEach((b) => b.addEventListener("click", () => {
-    sel.location = b.dataset.loc, rerender(true);
+    sel.location = b.dataset.loc, wizPicked.loc = true, rerender(true);
   })), el.querySelectorAll("[data-len]").forEach((b) => b.addEventListener("click", () => {
-    sel.length = b.dataset.len, rerender(false);
+    sel.length = b.dataset.len, wizPicked.len = true, rerender(false);
   })), el.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
     sel.look = { ...PRESET_LOOKS[Number(b.dataset.preset)] }, relook();
   })), el.querySelectorAll("[data-skin]").forEach((b) => b.addEventListener("click", () => {

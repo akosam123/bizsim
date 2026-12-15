@@ -359,6 +359,25 @@ tr.hushed > td { opacity: 0; }
 .quiet:hover { color: var(--text); }
 .quiet.danger { color: #e08e82; }
 .wiz-foot { justify-content: space-between; }
+/* The choice list. The footer follows the content instead of waiting at the
+   bottom of a tall empty column; a long step still scrolls with it pinned. */
+#setup .wiz-body { flex: 0 1 auto; }
+.choices { display: grid; gap: 8px; }
+.choice-wrap { border: 1px solid var(--line); border-radius: var(--r); background: var(--ink-2); overflow: hidden; }
+.choice-wrap.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choice { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: none; border: 0; text-align: left; }
+.choice:hover { background: rgba(255, 255, 255, 0.03); }
+.choice-icon { flex: none; width: 28px; font-size: 22px; line-height: 1; text-align: center; }
+.choice-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.choice-main b { font-family: var(--f-display); font-size: 16px; }
+.choice-main small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.choice-tick { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.choice-wrap.on .choice-tick { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--ink-2); }
+.choice-detail { padding: 0 14px 14px; display: grid; gap: 6px; }
+.choice-detail.indent { padding-left: 54px; }
+.choice-detail p { margin: 0; font-size: 13.5px; line-height: 1.45; }
+.choice-detail .facts { color: var(--muted); font-size: 12.5px; }
+.choice-detail .fit { background: rgba(0, 0, 0, 0.15); }
 .look-lbl { margin-top: 8px; }
 #setup .home { min-height: 100%; align-content: center; }
 .owners { display: flex; flex-wrap: wrap; gap: 8px; }
